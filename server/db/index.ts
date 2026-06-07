@@ -1,0 +1,147 @@
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import * as schema from './schema'
+
+const DATA_DIR = join(process.cwd(), '.data')
+const DB_PATH  = join(DATA_DIR, 'daylik.db')
+
+mkdirSync(DATA_DIR, { recursive: true })
+
+const sqlite = new Database(DB_PATH)
+sqlite.pragma('journal_mode = WAL')
+sqlite.pragma('foreign_keys = ON')
+
+export const db = drizzle(sqlite, { schema })
+
+// ─── Bootstrap tables (idempotent) ────────────────────────────────────────────
+
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id            TEXT PRIMARY KEY,
+    username      TEXT NOT NULL UNIQUE,
+    display_name  TEXT,
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL
+  );
+
+
+  CREATE TABLE IF NOT EXISTS projects (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    description  TEXT,
+    color        TEXT NOT NULL DEFAULT '#64748B',
+    icon         TEXT NOT NULL DEFAULT '📂',
+    status       TEXT NOT NULL DEFAULT 'active',
+    type         TEXT NOT NULL DEFAULT 'project',
+    retainer_rate REAL,
+    billing_cycle TEXT,
+    client       TEXT,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS tasks (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    project_id  TEXT NOT NULL DEFAULT 'inbox',
+    title       TEXT NOT NULL,
+    description TEXT,
+    status      TEXT NOT NULL DEFAULT 'todo',
+    priority    TEXT NOT NULL DEFAULT 'medium',
+    due_date    TEXT,
+    due_time    TEXT,
+    labels      TEXT NOT NULL DEFAULT '[]',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS routines (
+    id             TEXT PRIMARY KEY,
+    user_id        TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    category       TEXT NOT NULL DEFAULT 'General',
+    repeat_days    TEXT NOT NULL DEFAULT '[]',
+    preferred_time TEXT,
+    priority       TEXT NOT NULL DEFAULT 'medium',
+    active         INTEGER NOT NULL DEFAULT 1,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS routine_completions (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    routine_id TEXT NOT NULL,
+    date       TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS routine_streaks (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    routine_id TEXT NOT NULL,
+    current    INTEGER NOT NULL DEFAULT 0,
+    longest    INTEGER NOT NULL DEFAULT 0,
+    last_date  TEXT,
+    UNIQUE(user_id, routine_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS contacts (
+    id                TEXT PRIMARY KEY,
+    user_id           TEXT NOT NULL,
+    name              TEXT NOT NULL,
+    relationship      TEXT NOT NULL DEFAULT 'friend',
+    company           TEXT,
+    role              TEXT,
+    email             TEXT,
+    phone             TEXT,
+    birthday          TEXT,
+    last_contact_date TEXT,
+    tags              TEXT NOT NULL DEFAULT '[]',
+    color             TEXT NOT NULL DEFAULT '#64748B',
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS contact_notes (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    contact_id TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS library_items (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    type       TEXT NOT NULL DEFAULT 'note',
+    title      TEXT,
+    content    TEXT NOT NULL,
+    source     TEXT,
+    tags       TEXT NOT NULL DEFAULT '[]',
+    favorite   INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id                        TEXT PRIMARY KEY,
+    user_id                   TEXT NOT NULL,
+    endpoint                  TEXT NOT NULL UNIQUE,
+    p256dh                    TEXT NOT NULL,
+    auth                      TEXT NOT NULL,
+    task_notify_mins_before   INTEGER,
+    created_at                TEXT NOT NULL
+  );
+`)
+
+// ─── Idempotent migrations (ADD COLUMN IF NOT EXISTS) ─────────────────────────
+const existingCols = (table: string) =>
+  (sqlite.pragma(`table_info(${table})`) as Array<{ name: string }>).map(r => r.name)
+
+if (!existingCols('routines').includes('notify_at')) {
+  sqlite.exec(`ALTER TABLE routines ADD COLUMN notify_at TEXT`)
+}
+

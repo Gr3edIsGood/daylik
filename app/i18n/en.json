@@ -1,0 +1,185 @@
+{
+  "nav": {
+    "today": "Today",
+    "projects": "Projects",
+    "people": "People",
+    "library": "Library"
+  },
+  "common": {
+    "add": "Add",
+    "save": "Save",
+    "cancel": "Cancel",
+    "edit": "Edit",
+    "delete": "Delete",
+    "search": "Search",
+    "new": "New",
+    "done": "Done",
+    "back": "Back",
+    "open": "open",
+    "results": "Results",
+    "never": "Never",
+    "today": "Today",
+    "yesterday": "Yesterday"
+  },
+  "auth": {
+    "title": "Daylik",
+    "welcome": "Welcome back",
+    "tagline": "Your personal OS",
+    "setup": "Set up Passkey",
+    "unlock": "Unlock with Passkey",
+    "setup_hint": "Create a passkey to protect your data. Uses Face ID, Touch ID, or Windows Hello.",
+    "unlock_hint": "Authenticate with your device biometrics or security key."
+  },
+  "settings": {
+    "title": "Settings",
+    "appearance": "Appearance",
+    "theme_light": "Light",
+    "theme_dark": "Dark",
+    "language": "Language",
+    "lang_en": "English",
+    "lang_ru": "Русский",
+    "logout": "Sign out"
+  },
+  "today": {
+    "greeting_morning": "Good morning",
+    "greeting_afternoon": "Good afternoon",
+    "greeting_evening": "Good evening",
+    "completed_today": "completed today",
+    "slipping": "0 tasks slipping | 1 task slipping | {n} tasks slipping",
+    "routines": "Routines",
+    "due_today": "Due Today",
+    "no_tasks": "Nothing due today",
+    "add_task": "Add task"
+  },
+  "projects": {
+    "title": "Projects",
+    "tab_projects": "Projects",
+    "tab_retainers": "Retainers",
+    "inbox": "Inbox",
+    "open": "open",
+    "done": "done",
+    "empty_projects": "No projects yet",
+    "empty_retainers": "No retainers yet",
+    "empty_hint_project": "Create a project to start organizing your tasks.",
+    "empty_hint_retainer": "Add ongoing client retainers to track monthly recurring work.",
+    "create_project": "Create project",
+    "create_retainer": "Create retainer",
+    "new_task": "Task"
+  },
+  "routines": {
+    "title": "Routines",
+    "empty": "No routines yet",
+    "empty_hint": "Add daily habits to keep your day on track.",
+    "best_streak": "Best streak: {n} days",
+    "add": "Add routine",
+    "all": "All"
+  },
+  "people": {
+    "title": "People",
+    "search": "Search people…",
+    "reconnect": "Reconnect",
+    "all": "All People",
+    "results": "Results",
+    "no_contacts": "No contacts yet",
+    "last": "Last:",
+    "reached_out": "Reached out",
+    "add_someone": "Add someone",
+    "add_person": "Add person",
+    "mark_contacted": "Mark as contacted today",
+    "notes": "Notes",
+    "add_note": "Add a note…",
+    "name": "Name *",
+    "relationship": "Relationship",
+    "company": "Company",
+    "role": "Role",
+    "email": "Email",
+    "last_contact": "Last contact date",
+    "tags": "Tags (comma-separated)"
+  },
+  "library": {
+    "title": "Library",
+    "search": "Search everything…",
+    "empty": "Your library is empty",
+    "no_results": "Nothing found",
+    "add": "Add first item",
+    "add_item": "Add to library",
+    "edit_item": "Edit item",
+    "type": "Type",
+    "title_field": "Title (optional)",
+    "source": "Source (book / person / URL)",
+    "tags": "Tags (comma-separated)",
+    "favorite": "Mark as favorite",
+    "content": "Content",
+    "entry": "Entry",
+    "quote_text": "Quote",
+    "types": {
+      "all": "All",
+      "note": "Note",
+      "journal": "Journal",
+      "highlight": "Highlight",
+      "quote": "Quote"
+    }
+  },
+  "voice": {
+    "title": "Capture",
+    "tap_to_speak": "Tap to speak",
+    "listening": "Listening…",
+    "processing": "Processing…",
+    "review": "Review & Save",
+    "or_type": "Or type it out",
+    "type_placeholder": "Write what's on your mind…",
+    "drafts": "Drafts",
+    "save_all": "Save All",
+    "saved": "Saved!"
+  },
+  "task": {
+    "title": "Title",
+    "description": "Description",
+    "project": "Project",
+    "status": "Status",
+    "priority": "Priority",
+    "due_date": "Due date",
+    "due_time": "Time",
+    "labels": "Labels (comma-separated)",
+    "save": "Save task",
+    "priorities": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    },
+    "statuses": {
+      "backlog": "Backlog",
+      "todo": "To Do",
+      "in_progress": "In Progress",
+      "blocked": "Blocked",
+      "done": "Done",
+      "skipped": "Skipped"
+    }
+  },
+  "project": {
+    "name": "Name",
+    "description": "Description (optional)",
+    "color": "Color",
+    "icon": "Icon",
+    "status": "Status",
+    "client": "Client",
+    "rate": "Monthly rate ($)",
+    "billing": "Billing cycle",
+    "type_project": "Project",
+    "type_retainer": "Retainer",
+    "save": "Save project",
+    "statuses": {
+      "active": "Active",
+      "paused": "Paused",
+      "completed": "Completed"
+    }
+  },
+  "routine": {
+    "title": "Title",
+    "category": "Category",
+    "time": "Preferred time",
+    "days": "Repeat days",
+    "priority": "Priority",
+    "save": "Save routine"
+  }
+}

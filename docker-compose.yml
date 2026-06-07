@@ -1,0 +1,15 @@
+services:
+  daylik:
+    build: .
+    container_name: daylik
+    restart: unless-stopped
+    ports:
+      - "9091:3000"
+    volumes:
+      # Persistent data: SQLite DB + passkey credentials
+      - ./data:/app/.data
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - NITRO_PORT=3000
