@@ -2,6 +2,7 @@
   "nav": {
     "today": "Сегодня",
     "projects": "Проекты",
+    "routines": "Привычки",
     "people": "Люди",
     "library": "Библиотека"
   },
@@ -47,7 +48,8 @@
     "language": "Язык",
     "lang_en": "English",
     "lang_ru": "Русский",
-    "logout": "Выйти"
+    "logout": "Выйти",
+    "nav_tabs": "Вкладки навигации"
   },
   "today": {
     "greeting_morning": "Доброе утро",

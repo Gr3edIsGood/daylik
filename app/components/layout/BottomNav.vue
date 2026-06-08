@@ -1,15 +1,26 @@
 <script setup lang="ts">
-import { Mic } from '@lucide/vue'
+import { Mic, Users, BookOpen } from '@lucide/vue'
 
 const route = useRoute()
 const { t } = useI18n()
 const { showVoice } = useAppState()
+const { navConfig } = useNavConfig()
 
-const tabs = computed(() => [
+const coreTabs = computed(() => [
   { to: '/',         label: t('nav.today'),    icon: 'today'    },
   { to: '/projects', label: t('nav.projects'), icon: 'projects' },
   { to: '/routines', label: t('nav.routines'), icon: 'routines' },
 ])
+
+const extraTabs = computed(() => {
+  const tabs = []
+  if (navConfig.value.showPeople)  tabs.push({ to: '/people',  label: t('nav.people'),  icon: 'people'  })
+  if (navConfig.value.showLibrary) tabs.push({ to: '/library', label: t('nav.library'), icon: 'library' })
+  return tabs
+})
+
+// All visible tabs: core + optionals
+const allTabs = computed(() => [...coreTabs.value, ...extraTabs.value])
 
 function isActive(path: string) {
   if (path === '/') return route.path === '/'
@@ -18,7 +29,6 @@ function isActive(path: string) {
 </script>
 
 <template>
-  <!-- Floating mic FAB + bottom nav bar -->
   <div class="fixed bottom-0 left-0 right-0 z-40" style="padding-bottom: env(safe-area-inset-bottom)">
     <div class="relative">
       <!-- Floating mic FAB centered above nav bar -->
@@ -33,47 +43,30 @@ function isActive(path: string) {
         <Mic :size="26" />
       </button>
 
-      <!-- Nav bar: 4-column grid with center gap for FAB -->
+      <!-- Nav bar -->
       <nav
-        class="grid border-t border-border"
-        style="grid-template-columns: 1fr 1fr 76px 1fr;
-               background: color-mix(in oklab, var(--card) 92%, transparent);
+        class="flex items-stretch border-t border-border"
+        style="background: color-mix(in oklab, var(--card) 92%, transparent);
                backdrop-filter: blur(16px);
-               height: var(--nav-height);
-               padding: 10px 14px 10px;"
+               height: var(--nav-height);"
       >
-        <!-- Today -->
-        <NuxtLink
-          :to="tabs[0].to"
-          class="flex flex-col items-center justify-center gap-[3px] transition-colors"
-          :class="isActive(tabs[0].to) ? 'text-primary' : 'text-muted-foreground'"
-        >
-          <LayoutNavIcon :name="tabs[0].icon" :active="isActive(tabs[0].to)" />
-          <span class="text-[10.5px] font-bold tracking-[0.01em]">{{ tabs[0].label }}</span>
-        </NuxtLink>
+        <!-- Render all tabs; insert 76px center gap after the 2nd tab -->
+        <template v-for="(tab, i) in allTabs" :key="tab.to">
+          <!-- FAB gap spacer after 2nd item -->
+          <span v-if="i === 2" class="flex-none" style="width: 76px" />
 
-        <!-- Projects -->
-        <NuxtLink
-          :to="tabs[1].to"
-          class="flex flex-col items-center justify-center gap-[3px] transition-colors"
-          :class="isActive(tabs[1].to) ? 'text-primary' : 'text-muted-foreground'"
-        >
-          <LayoutNavIcon :name="tabs[1].icon" :active="isActive(tabs[1].to)" />
-          <span class="text-[10.5px] font-bold tracking-[0.01em]">{{ tabs[1].label }}</span>
-        </NuxtLink>
-
-        <!-- Center gap for FAB -->
-        <span />
-
-        <!-- Routines -->
-        <NuxtLink
-          :to="tabs[2].to"
-          class="flex flex-col items-center justify-center gap-[3px] transition-colors"
-          :class="isActive(tabs[2].to) ? 'text-primary' : 'text-muted-foreground'"
-        >
-          <LayoutNavIcon :name="tabs[2].icon" :active="isActive(tabs[2].to)" />
-          <span class="text-[10.5px] font-bold tracking-[0.01em]">{{ tabs[2].label }}</span>
-        </NuxtLink>
+          <NuxtLink
+            :to="tab.to"
+            class="flex-1 flex flex-col items-center justify-center gap-[3px] px-1 transition-colors"
+            :class="isActive(tab.to) ? 'text-primary' : 'text-muted-foreground'"
+          >
+            <!-- People & Library use Lucide icons; core tabs use NavIcon SVGs -->
+            <Users    v-if="tab.icon === 'people'"  :size="23" :stroke-width="isActive(tab.to) ? 2.4 : 2" />
+            <BookOpen v-else-if="tab.icon === 'library'" :size="23" :stroke-width="isActive(tab.to) ? 2.4 : 2" />
+            <LayoutNavIcon v-else :name="tab.icon" :active="isActive(tab.to)" />
+            <span class="text-[10.5px] font-bold tracking-[0.01em] truncate max-w-full">{{ tab.label }}</span>
+          </NuxtLink>
+        </template>
       </nav>
     </div>
   </div>

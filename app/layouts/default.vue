@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, LogOut, Users, BookOpen, ChevronRight } from '@lucide/vue'
+import { Bell, BellOff, LogOut, Users, BookOpen } from '@lucide/vue'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
 import { useRoutinesStore } from '~/stores/routines'
@@ -19,6 +19,7 @@ const { isDark, toggleDark }  = useTheme()
 const { locale, setLocale, t } = useI18n()
 
 const { showSettings, showVoice } = useAppState()
+const { navConfig, toggle: toggleNav } = useNavConfig()
 const push = reactive(usePushNotifications())
 
 // Accent color
@@ -194,20 +195,46 @@ if (import.meta.client) {
             </template>
           </div>
 
-          <!-- More pages: People & Library -->
+          <!-- Nav tabs: People & Library toggles -->
           <div>
-            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">More</p>
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
+              {{ t('settings.nav_tabs', 'Navigation tabs') }}
+            </p>
             <div class="space-y-2">
-              <NuxtLink to="/people" class="flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary text-sm font-semibold" @click="showSettings = false">
-                <Users :size="16" class="text-primary" />
-                <span class="flex-1">{{ t('people.title') }}</span>
-                <ChevronRight :size="15" class="text-muted-foreground" />
-              </NuxtLink>
-              <NuxtLink to="/library" class="flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary text-sm font-semibold" @click="showSettings = false">
-                <BookOpen :size="16" class="text-primary" />
-                <span class="flex-1">{{ t('library.title') }}</span>
-                <ChevronRight :size="15" class="text-muted-foreground" />
-              </NuxtLink>
+              <!-- People toggle -->
+              <div class="flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary">
+                <Users :size="16" class="text-primary flex-none" />
+                <span class="flex-1 text-sm font-semibold">{{ t('nav.people') }}</span>
+                <button
+                  class="rounded-full transition-all flex-none"
+                  :style="{
+                    width: '46px', height: '28px', padding: '3px',
+                    background: navConfig.showPeople ? 'var(--primary)' : 'var(--border)',
+                    display: 'flex',
+                    justifyContent: navConfig.showPeople ? 'flex-end' : 'flex-start',
+                  }"
+                  @click="toggleNav('showPeople')"
+                >
+                  <span class="rounded-full bg-white w-[22px] h-[22px]" style="box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: all .2s" />
+                </button>
+              </div>
+              <!-- Library toggle -->
+              <div class="flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary">
+                <BookOpen :size="16" class="text-primary flex-none" />
+                <span class="flex-1 text-sm font-semibold">{{ t('nav.library') }}</span>
+                <button
+                  class="rounded-full transition-all flex-none"
+                  :style="{
+                    width: '46px', height: '28px', padding: '3px',
+                    background: navConfig.showLibrary ? 'var(--primary)' : 'var(--border)',
+                    display: 'flex',
+                    justifyContent: navConfig.showLibrary ? 'flex-end' : 'flex-start',
+                  }"
+                  @click="toggleNav('showLibrary')"
+                >
+                  <span class="rounded-full bg-white w-[22px] h-[22px]" style="box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: all .2s" />
+                </button>
+              </div>
             </div>
           </div>
 
