@@ -31,9 +31,17 @@
     "setup_hint": "Create a passkey to protect your data. Uses Face ID, Touch ID, or Windows Hello.",
     "unlock_hint": "Authenticate with your device biometrics or security key."
   },
+  "push": {
+    "title": "Push Notifications",
+    "enabled": "Notifications enabled",
+    "disabled": "Enable notifications",
+    "test": "Send test notification",
+    "not_supported": "Push notifications are not supported in this browser."
+  },
   "settings": {
     "title": "Settings",
     "appearance": "Appearance",
+    "accent": "Accent color",
     "theme_light": "Light",
     "theme_dark": "Dark",
     "language": "Language",
@@ -46,7 +54,10 @@
     "greeting_afternoon": "Good afternoon",
     "greeting_evening": "Good evening",
     "completed_today": "completed today",
+    "progress_label": "Today's progress",
     "slipping": "0 tasks slipping | 1 task slipping | {n} tasks slipping",
+    "days_ago": "{n} days ago",
+    "no_routines_today": "No routines scheduled today",
     "routines": "Routines",
     "due_today": "Due Today",
     "no_tasks": "Nothing due today",
@@ -75,7 +86,8 @@
     "empty_hint": "Add daily habits to keep your day on track.",
     "best_streak": "Best streak: {n} days",
     "add": "Add routine",
-    "all": "All"
+    "all": "All",
+    "activeCount": "{n} active"
   },
   "people": {
     "title": "People",

@@ -1,0 +1,42 @@
+<script setup lang="ts">
+defineProps<{ name: string; active?: boolean }>()
+</script>
+
+<template>
+  <svg
+    width="23" height="23" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor"
+    :stroke-width="active ? 2.4 : 2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <!-- today (calendar) -->
+    <template v-if="name === 'today'">
+      <rect x="3" y="4" width="18" height="17" rx="3" />
+      <path d="M3 9h18M8 2v4M16 2v4" />
+    </template>
+    <!-- projects (4-square grid) -->
+    <template v-else-if="name === 'projects'">
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    </template>
+    <!-- routines (refresh + clock) -->
+    <template v-else-if="name === 'routines'">
+      <path d="M3 12a9 9 0 1 0 3-6.7" />
+      <path d="M3 4v4h4" />
+      <path d="M12 8v4l3 2" />
+    </template>
+    <!-- mic -->
+    <template v-else-if="name === 'mic'">
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+    </template>
+    <!-- settings (gear) -->
+    <template v-else-if="name === 'settings'">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2v3M12 19v3M22 12h-3M5 12H2M19 5l-2 2M7 17l-2 2M19 19l-2-2M7 7 5 5" />
+    </template>
+  </svg>
+</template>

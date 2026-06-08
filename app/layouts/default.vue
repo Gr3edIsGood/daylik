@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { Sun, Moon, LogOut, Bell, BellOff } from '@lucide/vue'
+import { Bell, BellOff, LogOut, Users, BookOpen, ChevronRight } from '@lucide/vue'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
 import { useRoutinesStore } from '~/stores/routines'
 import { useContactsStore } from '~/stores/contacts'
 import { useLibraryStore }  from '~/stores/library'
+import { ACCENT_COLORS }    from '~/composables/useAccent'
+import type { AccentColor } from '~/composables/useAccent'
 
 const projectsStore = useProjectsStore()
 const tasksStore    = useTasksStore()
@@ -16,9 +18,23 @@ const { clear: clearSession, session } = useUserSession()
 const { isDark, toggleDark }  = useTheme()
 const { locale, setLocale, t } = useI18n()
 
-const showSettings = ref(false)
-// reactive() unwraps nested refs so push.isEnabled gives boolean, not Ref object
+const { showSettings, showVoice } = useAppState()
 const push = reactive(usePushNotifications())
+
+// Accent color
+const currentAccent = ref<AccentColor>('blue')
+onMounted(() => {
+  const stored = localStorage.getItem('daylik:accent') as AccentColor | null
+  if (stored && ACCENT_COLORS.some(a => a.id === stored)) {
+    currentAccent.value = stored
+  }
+  document.documentElement.setAttribute('data-accent', currentAccent.value)
+})
+function setAccent(id: AccentColor) {
+  currentAccent.value = id
+  localStorage.setItem('daylik:accent', id)
+  document.documentElement.setAttribute('data-accent', id)
+}
 
 async function logout() {
   await clearSession()
@@ -39,12 +55,30 @@ if (import.meta.client) {
 <template>
   <div class="min-h-screen bg-background">
     <slot />
-    <LayoutBottomNav @open-settings="showSettings = true" />
-    <VoiceBubble />
+    <LayoutBottomNav />
+
+    <!-- Global voice capture sheet -->
+    <Teleport to="body">
+      <Transition
+        enter-active-class="transition-all duration-300 ease-out"
+        enter-from-class="opacity-0"
+        enter-to-class="opacity-100"
+        leave-active-class="transition-all duration-200 ease-in"
+        leave-from-class="opacity-100"
+        leave-to-class="opacity-0"
+      >
+        <div v-if="showVoice" class="fixed inset-0 z-50 flex flex-col justify-end" style="background: var(--scrim); backdrop-filter: blur(2px)" @click.self="showVoice = false">
+          <div class="bg-card rounded-t-3xl" style="max-height: 92dvh; animation: sheet-up .32s cubic-bezier(.2,.85,.25,1)">
+            <div class="w-10 h-1.5 rounded-full bg-border mx-auto mt-3 mb-1" />
+            <VoiceCapture @done="showVoice = false" />
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
 
     <!-- Settings sheet -->
     <UiSheet :open="showSettings" @update:open="showSettings = $event">
-      <UiSheetContent side="bottom" class="flex flex-col" style="max-height: 85dvh; padding-bottom: env(safe-area-inset-bottom)">
+      <UiSheetContent side="bottom" class="flex flex-col" style="max-height: 88dvh; padding-bottom: env(safe-area-inset-bottom)">
         <UiSheetHeader class="flex-shrink-0 pb-2">
           <UiSheetTitle>{{ t('settings.title') }}</UiSheetTitle>
           <p v-if="session?.user?.displayName" class="text-sm text-muted-foreground">
@@ -52,46 +86,70 @@ if (import.meta.client) {
           </p>
         </UiSheetHeader>
 
-        <!-- Scrollable content -->
         <div class="overflow-y-auto flex-1 space-y-6 py-4 pr-1">
+
           <!-- Theme -->
           <div>
-            <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
               {{ t('settings.appearance') }}
             </p>
             <div class="flex gap-3">
               <button
-                class="flex-1 flex items-center justify-center gap-2 h-11 rounded-xl border text-sm font-medium transition-colors"
+                class="flex-1 flex items-center justify-center gap-2 h-11 rounded-xl border text-sm font-semibold transition-colors"
                 :class="!isDark ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border text-foreground'"
                 @click="isDark && toggleDark()"
               >
-                <Sun :size="16" /> {{ t('settings.theme_light') }}
+                ☀️ {{ t('settings.theme_light') }}
               </button>
               <button
-                class="flex-1 flex items-center justify-center gap-2 h-11 rounded-xl border text-sm font-medium transition-colors"
+                class="flex-1 flex items-center justify-center gap-2 h-11 rounded-xl border text-sm font-semibold transition-colors"
                 :class="isDark ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border text-foreground'"
                 @click="!isDark && toggleDark()"
               >
-                <Moon :size="16" /> {{ t('settings.theme_dark') }}
+                🌙 {{ t('settings.theme_dark') }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Accent color -->
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
+              {{ t('settings.accent', 'Accent color') }}
+            </p>
+            <div class="flex gap-3 flex-wrap">
+              <button
+                v-for="ac in ACCENT_COLORS"
+                :key="ac.id"
+                :aria-label="ac.label"
+                :title="ac.label"
+                class="w-9 h-9 rounded-full grid place-items-center transition-transform active:scale-90"
+                :style="{
+                  background: ac.preview,
+                  border: currentAccent === ac.id ? '3px solid var(--card)' : '3px solid transparent',
+                  boxShadow: currentAccent === ac.id ? `0 0 0 2px ${ac.preview}` : 'none'
+                }"
+                @click="setAccent(ac.id)"
+              >
+                <span v-if="currentAccent === ac.id" class="text-white font-bold text-sm">✓</span>
               </button>
             </div>
           </div>
 
           <!-- Language -->
           <div>
-            <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
               {{ t('settings.language') }}
             </p>
             <div class="flex gap-3">
               <button
-                class="flex-1 flex items-center justify-center gap-2 h-11 rounded-xl border text-sm font-medium transition-colors"
+                class="flex-1 flex items-center justify-center gap-2 h-11 rounded-xl border text-sm font-semibold transition-colors"
                 :class="locale === 'en' ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border text-foreground'"
                 @click="setLocale('en')"
               >
                 🇬🇧 {{ t('settings.lang_en') }}
               </button>
               <button
-                class="flex-1 flex items-center justify-center gap-2 h-11 rounded-xl border text-sm font-medium transition-colors"
+                class="flex-1 flex items-center justify-center gap-2 h-11 rounded-xl border text-sm font-semibold transition-colors"
                 :class="locale === 'ru' ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border text-foreground'"
                 @click="setLocale('ru')"
               >
@@ -102,12 +160,12 @@ if (import.meta.client) {
 
           <!-- Push notifications -->
           <div>
-            <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
               {{ t('push.title') }}
             </p>
             <template v-if="push.isSupported">
               <button
-                class="w-full flex items-center justify-between h-11 rounded-xl border px-4 text-sm font-medium transition-colors"
+                class="w-full flex items-center justify-between h-11 rounded-xl border px-4 text-sm font-semibold transition-colors"
                 :class="push.isEnabled ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border text-foreground'"
                 :disabled="push.isLoading"
                 @click="push.isEnabled ? push.disable() : push.enable()"
@@ -116,13 +174,11 @@ if (import.meta.client) {
                   <div v-if="push.isLoading" class="spinner w-4 h-4" />
                   <Bell v-else-if="push.isEnabled" :size="16" />
                   <BellOff v-else :size="16" />
-                  {{ push.isLoading ? t('common.saving') : push.isEnabled ? t('push.enabled') : t('push.disabled') }}
+                  {{ push.isLoading ? t('voice.saving') : push.isEnabled ? t('push.enabled') : t('push.disabled') }}
                 </span>
                 <span v-if="!push.isLoading" class="text-xs opacity-60">{{ push.isEnabled ? 'ON' : 'OFF' }}</span>
               </button>
-              <!-- Show any error -->
               <p v-if="push.errorMsg" class="text-xs text-destructive mt-1.5 break-all">{{ push.errorMsg }}</p>
-              <!-- Test button when enabled -->
               <button
                 v-if="push.isEnabled"
                 class="mt-2 w-full h-9 rounded-xl border border-border text-xs text-muted-foreground hover:text-foreground hover:border-foreground transition-colors"
@@ -136,6 +192,23 @@ if (import.meta.client) {
                 {{ t('push.not_supported') }}
               </div>
             </template>
+          </div>
+
+          <!-- More pages: People & Library -->
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">More</p>
+            <div class="space-y-2">
+              <NuxtLink to="/people" class="flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary text-sm font-semibold" @click="showSettings = false">
+                <Users :size="16" class="text-primary" />
+                <span class="flex-1">{{ t('people.title') }}</span>
+                <ChevronRight :size="15" class="text-muted-foreground" />
+              </NuxtLink>
+              <NuxtLink to="/library" class="flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary text-sm font-semibold" @click="showSettings = false">
+                <BookOpen :size="16" class="text-primary" />
+                <span class="flex-1">{{ t('library.title') }}</span>
+                <ChevronRight :size="15" class="text-muted-foreground" />
+              </NuxtLink>
+            </div>
           </div>
 
           <!-- Sign out -->

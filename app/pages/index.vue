@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { Check, Flame, AlertTriangle, Plus, ChevronRight, Calendar } from '@lucide/vue'
+import { Settings } from '@lucide/vue'
 import { useTasksStore }    from '~/stores/tasks'
 import { useRoutinesStore } from '~/stores/routines'
 import { useProjectsStore } from '~/stores/projects'
 import type { Task } from '~/types'
-import { PRIORITY_COLORS } from '~/types'
 
 const tasksStore    = useTasksStore()
 const routinesStore = useRoutinesStore()
@@ -13,7 +12,6 @@ const { t, locale } = useI18n()
 
 // ── Date ──────────────────────────────────────────────────────────────────────
 const todayStr = computed(() => new Date().toISOString().split('T')[0])
-
 const localeMap: Record<string, string> = { en: 'en-US', ru: 'ru-RU' }
 
 const greeting = computed(() => {
@@ -28,59 +26,62 @@ const dateLabel = computed(() =>
 )
 
 // ── Routines ──────────────────────────────────────────────────────────────────
-const todayRoutines      = computed(() => routinesStore.forToday)
+const todayRoutines       = computed(() => routinesStore.forToday)
 const completedRoutineIds = computed(() => routinesStore.completedToday)
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
-const todayTasks = computed(() => tasksStore.dueToday)
+const todayTasks = computed(() =>
+  [...tasksStore.dueToday].sort((a, b) => {
+    const po: Record<string, number> = { high: 0, medium: 1, low: 2 }
+    return (po[a.priority] - po[b.priority]) || (a.dueTime || 'z').localeCompare(b.dueTime || 'z')
+  }),
+)
+
 const doneTodayTasks = computed(() =>
   tasksStore.items.filter((t) => t.dueDate === todayStr.value && t.status === 'done'),
 )
 
-// Top 3 by priority
-const topTasks = computed(() => {
-  const priorityOrder: Record<string, number> = { high: 0, medium: 1, low: 2 }
-  return [...todayTasks.value]
-    .sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority])
-    .slice(0, 3)
-})
-
-// Slipping: open tasks not updated in 5+ days
-const slippingTasks = computed(() => {
-  const cutoff = Date.now() - 5 * 24 * 60 * 60 * 1000
-  return tasksStore.items.filter(
-    (t) =>
-      !['done', 'skipped'].includes(t.status) &&
-      new Date(t.updatedAt).getTime() < cutoff,
-  )
-})
-
 // ── Progress ──────────────────────────────────────────────────────────────────
-const overallProgress = computed(() => {
-  const rDone  = completedRoutineIds.value.size
-  const rTotal = todayRoutines.value.length
-  const tDone  = doneTodayTasks.value.length
-  const tTotal = todayTasks.value.length + tDone
-  const total  = rTotal + tTotal
-  if (!total) return 0
-  return (rDone + tDone) / total
-})
+const rDone    = computed(() => completedRoutineIds.value.size)
+const rTotal   = computed(() => todayRoutines.value.length)
+const tDone    = computed(() => doneTodayTasks.value.length)
+const tOpen    = computed(() => todayTasks.value.length)
+const total    = computed(() => rTotal.value + tOpen.value + tDone.value)
+const completed = computed(() => rDone.value + tDone.value)
+const pct = computed(() => (total.value ? Math.round((completed.value / total.value) * 100) : 0))
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-function projectName(id: string) { return projectsStore.byId(id)?.name ?? 'Inbox' }
-function projectColor(id: string) { return projectsStore.byId(id)?.color ?? '#64748B' }
+// ── Project lookup ────────────────────────────────────────────────────────────
+const projById = computed(() =>
+  Object.fromEntries(projectsStore.items.map(p => [p.id, p])),
+)
 
-function daysSince(dateStr: string) {
-  return Math.floor((Date.now() - new Date(dateStr).getTime()) / (1000 * 60 * 60 * 24))
+function projectFor(task: Task) { return projById.value[task.projectId] }
+function projectEmoji(task: Task) { return projectFor(task)?.icon ?? '📥' }
+function projectName(task: Task) { return projectFor(task)?.name ?? t('projects.inbox') }
+function projectColorHex(task: Task) { return projectFor(task)?.color ?? '#94a3b8' }
+
+function fmtDue(task: Task) {
+  if (!task.dueDate) return null
+  const d = new Date(task.dueDate + 'T00:00:00')
+  const today = new Date(); today.setHours(0,0,0,0)
+  if (d.getTime() === today.getTime()) return t('common.today')
+  return d.toLocaleDateString(localeMap[locale.value] ?? 'en-US', { month: 'short', day: 'numeric' })
+}
+function isOverdue(task: Task) {
+  if (!task.dueDate || task.status === 'done') return false
+  return new Date(task.dueDate + 'T00:00:00') < new Date(new Date().setHours(0,0,0,0))
 }
 
+// ── Actions ───────────────────────────────────────────────────────────────────
 function markTaskDone(task: Task) {
   tasksStore.updateStatus(task.id, task.status === 'done' ? 'todo' : 'done')
 }
 
-// ── Task modal ────────────────────────────────────────────────────────────────
-const showTaskModal  = ref(false)
-const selectedTask   = ref<Task | null>(null)
+// ── Modals ────────────────────────────────────────────────────────────────────
+const showTaskModal = ref(false)
+const selectedTask  = ref<Task | null>(null)
+
+const { showSettings, showVoice } = useAppState()
 
 function openNewTask() { selectedTask.value = null; showTaskModal.value = true }
 function openTask(task: Task) { selectedTask.value = task; showTaskModal.value = true }
@@ -89,157 +90,176 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
 <template>
   <div class="pb-nav">
     <!-- Header -->
-    <div class="sticky top-0 z-30 bg-background/90 backdrop-blur border-b border-border px-4 pt-safe pb-4">
-      <div class="flex items-start justify-between">
-        <div>
-          <p class="text-xs text-muted-foreground">{{ greeting }}</p>
-          <h1 class="text-xl font-semibold">{{ dateLabel }}</h1>
-        </div>
-        <div class="text-right mt-1">
-          <div class="text-2xl font-bold text-primary leading-none">
-            {{ Math.round(overallProgress * 100) }}<span class="text-base font-medium">%</span>
-          </div>
-          <p class="text-[10px] text-muted-foreground mt-0.5">{{ t('today.progress_label') }}</p>
-        </div>
+    <div
+      class="sticky top-0 z-30 px-[18px] flex items-center gap-3"
+      style="padding-top: calc(8px + env(safe-area-inset-top)); padding-bottom: 16px;
+             background: color-mix(in oklab, var(--background) 92%, transparent);
+             backdrop-filter: blur(12px);"
+    >
+      <div class="flex-1 min-w-0">
+        <div class="text-[12.5px] font-semibold text-primary tracking-[0.02em] mb-0.5">{{ greeting }}</div>
+        <h1 class="text-[26px] font-extrabold tracking-tight leading-none truncate" style="letter-spacing: -0.02em">
+          {{ dateLabel }}
+        </h1>
       </div>
-      <UiProgress :model-value="overallProgress * 100" class="mt-3 h-1.5" />
+      <button
+        class="w-[38px] h-[38px] rounded-[11px] grid place-items-center text-muted-foreground transition-colors hover:bg-secondary"
+        style="border: 1px solid var(--border)"
+        @click="showSettings = true"
+      >
+        <Settings :size="18" />
+      </button>
     </div>
 
-    <div class="px-4 py-5 space-y-6">
-
-      <!-- Slipping tasks alert -->
+    <div class="px-[18px]">
+      <!-- Progress hero card -->
       <div
-        v-if="slippingTasks.length"
-        class="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2"
+        class="flex items-center gap-[18px] p-5 rounded-[20px] bg-card border border-border"
+        style="box-shadow: var(--shadow-card); animation: pop-in .4s both;"
       >
-        <div class="flex items-center gap-2">
-          <AlertTriangle :size="15" class="text-amber-600 flex-shrink-0" />
-          <span class="text-sm font-semibold text-amber-800">
-            {{ t('today.slipping', slippingTasks.length) }}
-          </span>
-        </div>
-        <div
-          v-for="st in slippingTasks.slice(0, 3)"
-          :key="st.id"
-          class="flex items-center gap-2 cursor-pointer"
-          @click="openTask(st)"
-        >
-          <span class="w-1.5 h-1.5 rounded-full flex-shrink-0" :style="{ background: PRIORITY_COLORS[st.priority] }" />
-          <span class="text-sm text-amber-700 truncate flex-1">{{ st.title }}</span>
-          <span class="text-xs text-amber-500 flex-shrink-0">{{ t('today.days_ago', { n: daysSince(st.updatedAt) }) }}</span>
-        </div>
-        <div v-if="slippingTasks.length > 3" class="text-xs text-amber-600">
-          +{{ slippingTasks.length - 3 }} more
+        <UiProgressRing :value="pct" :size="86" :stroke="9" color="var(--primary)">
+          <div class="text-center">
+            <div class="text-[22px] font-extrabold leading-none">
+              {{ pct }}<span class="text-xs font-medium">%</span>
+            </div>
+          </div>
+        </UiProgressRing>
+        <div class="flex-1">
+          <div class="text-[16px] font-bold mb-0.5">
+            {{ pct === 100 ? '✅ All done!' : total ? t('today.progress_label') : t('today.no_tasks') }}
+          </div>
+          <div class="text-[13.5px] text-muted-foreground leading-[1.45]">
+            <template v-if="total">
+              {{ completed }}/{{ total }} · {{ rTotal }} {{ t('today.routines').toLowerCase() }}, {{ tOpen + tDone }} tasks
+            </template>
+            <template v-else>
+              {{ t('today.add_task') }}
+            </template>
+          </div>
         </div>
       </div>
 
-      <!-- Routines -->
-      <section>
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="font-semibold text-sm uppercase tracking-wide text-muted-foreground">{{ t('today.routines') }}</h2>
-          <div class="flex items-center gap-3">
-            <span class="text-xs text-muted-foreground">
-              {{ completedRoutineIds.size }}/{{ todayRoutines.length }}
-            </span>
-            <NuxtLink to="/routines" class="text-xs text-primary font-medium">{{ t('common.manage') }}</NuxtLink>
+      <!-- Quick actions -->
+      <div class="grid grid-cols-2 gap-[11px] mt-[13px]">
+        <button
+          class="flex items-center gap-[11px] px-[15px] py-[13px] rounded-[15px] text-left bg-primary text-primary-foreground"
+          style="box-shadow: var(--shadow-card)"
+          @click="showVoice = true"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="3" width="6" height="11" rx="3"/>
+            <path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
+          </svg>
+          <div>
+            <div class="text-[14.5px] font-bold">{{ t('voice.title') }}</div>
+            <div class="text-[11.5px] opacity-80">{{ t('voice.tap_to_speak') }}</div>
           </div>
-        </div>
+        </button>
 
-        <div v-if="!todayRoutines.length" class="text-center py-6">
-          <p class="text-sm text-muted-foreground mb-3">{{ t('today.no_routines_today') }}</p>
-          <NuxtLink to="/routines">
-            <UiButton size="sm" variant="outline">{{ t('routines.add') }}</UiButton>
-          </NuxtLink>
-        </div>
-
-        <div class="space-y-2">
-          <div
-            v-for="r in todayRoutines"
-            :key="r.id"
-            class="flex items-center gap-3 px-3 py-2.5 rounded-xl border bg-card cursor-pointer transition-colors active:bg-muted"
-            :class="completedRoutineIds.has(r.id) ? 'opacity-50' : ''"
-            @click="routinesStore.toggleToday(r.id)"
+        <button
+          class="flex items-center gap-[11px] px-[15px] py-[13px] rounded-[15px] text-left bg-card border border-border"
+          @click="openNewTask"
+        >
+          <span
+            class="w-[30px] h-[30px] rounded-[9px] grid place-items-center flex-none"
+            style="background: var(--d-accent-soft); color: var(--primary)"
           >
-            <!-- Checkbox -->
-            <div
-              class="flex-shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors"
-              :class="completedRoutineIds.has(r.id)
-                ? 'bg-primary border-primary'
-                : 'border-border'"
-            >
-              <Check v-if="completedRoutineIds.has(r.id)" :size="11" class="text-white" :stroke-width="3" />
-            </div>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+          </span>
+          <div>
+            <div class="text-[14.5px] font-bold">{{ t('today.add_task') }}</div>
+            <div class="text-[11.5px] text-muted-foreground">{{ t('today.due_today') }}</div>
+          </div>
+        </button>
+      </div>
 
-            <span
-              class="flex-1 text-sm"
+      <!-- Routines section -->
+      <UiSectionHeader :count="`${rDone}/${rTotal}`" class="mt-[22px] mb-[11px]">
+        {{ t('today.routines') }}
+      </UiSectionHeader>
+
+      <div v-if="!todayRoutines.length" class="text-[13.5px] text-muted-foreground pb-2">
+        {{ t('today.no_routines_today', 'No routines for today') }}
+      </div>
+      <div v-else class="flex flex-col gap-2">
+        <div
+          v-for="r in todayRoutines"
+          :key="r.id"
+          class="flex items-center gap-3 px-[14px] py-3 bg-card rounded-[14px] border border-border cursor-pointer"
+          @click="routinesStore.toggleToday(r.id)"
+        >
+          <UiCheckCircleBtn
+            :done="completedRoutineIds.has(r.id)"
+            :size="22"
+            @toggle="routinesStore.toggleToday(r.id)"
+          />
+          <div class="flex-1 min-w-0">
+            <div
+              class="text-[14.5px] font-semibold"
               :class="completedRoutineIds.has(r.id) ? 'line-through text-muted-foreground' : ''"
-            >{{ r.title }}</span>
-
-            <span v-if="r.preferredTime" class="text-xs text-muted-foreground">{{ r.preferredTime }}</span>
-
-            <!-- Streak badge -->
-            <div
-              v-if="routinesStore.streakFor(r.id) >= 2"
-              class="flex items-center gap-0.5"
-            >
-              <Flame :size="13" class="text-orange-500" />
-              <span class="text-xs font-semibold text-orange-600">{{ routinesStore.streakFor(r.id) }}</span>
+            >{{ r.title }}</div>
+            <div class="text-xs text-muted-foreground font-semibold mt-0.5">
+              {{ r.category }}<span v-if="r.preferredTime"> · {{ r.preferredTime }}</span>
             </div>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- Tasks due today -->
-      <section>
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="font-semibold text-sm uppercase tracking-wide text-muted-foreground">{{ t('today.due_today') }}</h2>
-          <button class="text-xs text-primary font-medium" @click="openNewTask">+ {{ t('common.add') }}</button>
-        </div>
+      <!-- Tasks due today section -->
+      <UiSectionHeader :count="tOpen + tDone" class="mt-[22px] mb-[11px]" :action-label="t('common.add')" @action="openNewTask">
+        {{ t('today.due_today') }}
+      </UiSectionHeader>
 
-        <div v-if="!todayTasks.length && !doneTodayTasks.length" class="text-center py-6">
-          <Calendar :size="28" class="text-muted-foreground mx-auto mb-2" />
-          <p class="text-sm text-muted-foreground mb-3">{{ t('today.no_tasks') }}</p>
-          <UiButton size="sm" variant="outline" @click="openNewTask">{{ t('today.add_task') }}</UiButton>
-        </div>
+      <div v-if="!todayTasks.length && !doneTodayTasks.length" class="text-center py-10">
+        <div class="text-4xl mb-3">📅</div>
+        <p class="text-[13.5px] text-muted-foreground mb-4">{{ t('today.no_tasks') }}</p>
+        <UiButton size="sm" variant="outline" @click="openNewTask">{{ t('today.add_task') }}</UiButton>
+      </div>
 
-        <div class="space-y-2">
-          <div
-            v-for="task in [...todayTasks, ...doneTodayTasks]"
-            :key="task.id"
-            class="flex items-start gap-3 px-3 py-2.5 rounded-xl border bg-card transition-colors"
-            :class="task.status === 'done' ? 'opacity-50' : ''"
-          >
-            <!-- Done toggle -->
+      <div class="flex flex-col gap-2">
+        <div
+          v-for="task in [...todayTasks, ...doneTodayTasks]"
+          :key="task.id"
+          class="flex items-center gap-3 px-[14px] py-[13px] bg-card rounded-[15px] border border-border cursor-pointer transition-all"
+          @click="openTask(task)"
+        >
+          <UiCheckCircleBtn
+            :done="task.status === 'done'"
+            :color="projectColorHex(task)"
+            @toggle="markTaskDone(task)"
+          />
+          <div class="flex-1 min-w-0">
             <div
-              class="flex-shrink-0 mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center cursor-pointer transition-colors"
-              :style="task.status === 'done' ? { background: '#22c55e', borderColor: '#22c55e' } : { borderColor: '#e2e8f0' }"
-              @click="markTaskDone(task)"
-            >
-              <Check v-if="task.status === 'done'" :size="11" class="text-white" :stroke-width="3" />
+              class="text-[15px] font-semibold leading-snug truncate"
+              :class="task.status === 'done' ? 'line-through text-muted-foreground' : ''"
+            >{{ task.title }}</div>
+            <div class="flex items-center gap-[9px] mt-1 flex-wrap">
+              <span class="inline-flex items-center gap-[5px] text-xs text-muted-foreground font-semibold">
+                <span class="text-xs">{{ projectEmoji(task) }}</span>
+                {{ projectName(task) }}
+              </span>
+              <span
+                v-if="fmtDue(task)"
+                class="inline-flex items-center gap-1 text-xs font-semibold"
+                :class="isOverdue(task) ? 'text-destructive' : 'text-muted-foreground'"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+                </svg>
+                {{ fmtDue(task) }}<template v-if="task.dueTime"> · {{ task.dueTime }}</template>
+              </span>
             </div>
-
-            <div class="flex-1 min-w-0 cursor-pointer" @click="openTask(task)">
-              <p
-                class="text-sm leading-snug"
-                :class="task.status === 'done' ? 'line-through text-muted-foreground' : ''"
-              >{{ task.title }}</p>
-              <div class="flex items-center gap-2 mt-1">
-                <span
-                  class="w-2 h-2 rounded-full flex-shrink-0"
-                  :style="{ background: PRIORITY_COLORS[task.priority] }"
-                />
-                <span class="text-xs text-muted-foreground" :style="{ color: projectColor(task.projectId) }">
-                  {{ projectName(task.projectId) }}
-                </span>
-                <span v-if="task.dueTime" class="text-xs text-muted-foreground">{{ task.dueTime }}</span>
-              </div>
-            </div>
-
-            <ChevronRight :size="14" class="text-muted-foreground mt-1 flex-shrink-0" />
           </div>
+          <!-- Priority flag for high priority -->
+          <svg v-if="task.priority === 'high'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--pr-high)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="flex-none">
+            <path d="M4 21V4M4 4h11l-1.5 4L15 12H4"/>
+          </svg>
         </div>
-      </section>
+      </div>
 
+      <div class="h-6" />
     </div>
 
     <!-- Task modal -->
