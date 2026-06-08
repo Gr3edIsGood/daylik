@@ -83,6 +83,7 @@ function removeNote(idx: number)    { draft.value?.notes.splice(idx, 1) }
 
 async function saveAll() {
   if (!draft.value) return
+  speech.stopRecording()  // release mic if still active (e.g. mediarecorder strategy)
   state.value = 'saving'
   const projectIdMap: Record<string, string> = {}
 
@@ -116,6 +117,7 @@ async function saveAll() {
       projectId, title: dt.title, description: dt.description,
       status: dt.status, priority: dt.priority, dueDate: dt.dueDate,
       dueTime: dt.dueTime, labels: dt.labels || [],
+      notifyTimes: dt.notifyMins ?? [],
     })
   }
 
@@ -125,6 +127,7 @@ async function saveAll() {
       title: dr.title, category: dr.category || 'General',
       repeatDays: dr.repeatDays, preferredTime: dr.preferredTime,
       priority: dr.priority, active: true,
+      notifyTimes: dr.notifyTimes ?? [],
     })
   }
 
@@ -154,6 +157,7 @@ async function saveAll() {
   }
 
   state.value = 'done'
+  // Auto-close after showing the ✅ for 1.2s; manual button is the fallback
   setTimeout(() => emit('done'), 1200)
 }
 
@@ -364,6 +368,7 @@ const hasDraft = computed(() => {
     <div v-else-if="state === 'done'" class="flex flex-col items-center justify-center gap-4 py-16 flex-1">
       <span class="text-5xl">✅</span>
       <p class="font-medium">{{ t('voice.saved') }}</p>
+      <UiButton variant="ghost" size="sm" @click="emit('done')">{{ t('common.done') }}</UiButton>
     </div>
 
   </div>

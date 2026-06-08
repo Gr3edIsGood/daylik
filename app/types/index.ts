@@ -33,6 +33,7 @@ export interface Task {
   dueDate?: string
   dueTime?: string
   labels: string[]
+  notifyTimes?: number[]    // minutes before due time to send push, e.g. [30, 60]
   createdAt: string
   updatedAt: string
 }
@@ -47,7 +48,8 @@ export interface Routine {
   category: string
   repeatDays: RepeatDay[]
   preferredTime?: string
-  notifyAt?: string        // HH:MM — specific time to send a push notification
+  notifyAt?: string        // HH:MM — legacy single time (still read, but UI uses notifyTimes)
+  notifyTimes?: string[]   // array of HH:MM times to send push, e.g. ["09:00","09:30"]
   priority: TaskPriority
   active: boolean
   createdAt: string
@@ -128,6 +130,7 @@ export interface AIDraftTask {
   dueDate?: string
   dueTime?: string
   labels: string[]
+  notifyMins?: number[]    // "remind me 30 mins before" → [30]
 }
 
 export interface AIDraftRoutine {
@@ -136,6 +139,7 @@ export interface AIDraftRoutine {
   repeatDays: RepeatDay[]
   preferredTime?: string
   priority: TaskPriority
+  notifyTimes?: string[]   // "напомни в 9 утра" → ["09:00"]
 }
 
 export interface AIDraftPerson {

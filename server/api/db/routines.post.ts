@@ -9,11 +9,16 @@ export default defineEventHandler(async (event) => {
 
   if (body._action === 'update') {
     const { id, _action, ...data } = body
-    db.update(routines).set({
+    const setData: Record<string, any> = {
       ...data,
       repeatDays: JSON.stringify(data.repeatDays ?? []),
-      updatedAt: now,
-    }).where(and(eq(routines.id, id), eq(routines.userId, userId))).run()
+      updatedAt:  now,
+    }
+    if (data.notifyTimes !== undefined) {
+      setData.notifyTimes = data.notifyTimes?.length ? JSON.stringify(data.notifyTimes) : null
+      setData.notifyAt    = null  // clear legacy field when notifyTimes is explicitly written
+    }
+    db.update(routines).set(setData).where(and(eq(routines.id, id), eq(routines.userId, userId))).run()
     return { ok: true }
   }
 
@@ -58,11 +63,13 @@ export default defineEventHandler(async (event) => {
     category:      body.category ?? 'General',
     repeatDays:    JSON.stringify(body.repeatDays ?? []),
     preferredTime: body.preferredTime ?? null,
+    notifyAt:      null,  // deprecated — always use notifyTimes for new rows
+    notifyTimes:   body.notifyTimes?.length ? JSON.stringify(body.notifyTimes) : null,
     priority:      body.priority ?? 'medium',
     active:        body.active ?? true,
     createdAt:     now,
     updatedAt:     now,
   }
   db.insert(routines).values(row).run()
-  return { ...row, repeatDays: body.repeatDays ?? [] }
+  return { ...row, repeatDays: body.repeatDays ?? [], notifyTimes: body.notifyTimes ?? [] }
 })

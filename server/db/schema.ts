@@ -41,6 +41,7 @@ export const tasks = sqliteTable('tasks', {
   dueDate:     text('due_date'),
   dueTime:     text('due_time'),
   labels:      text('labels').notNull().default('[]'),
+  notifyTimes: text('notify_times'),  // JSON number[] — minutes before due time, e.g. [30, 60]
   createdAt:   text('created_at').notNull(),
   updatedAt:   text('updated_at').notNull(),
 })
@@ -54,7 +55,8 @@ export const routines = sqliteTable('routines', {
   category:      text('category').notNull().default('General'),
   repeatDays:    text('repeat_days').notNull().default('[]'),
   preferredTime: text('preferred_time'),
-  notifyAt:      text('notify_at'),          // HH:MM or null — specific notification time
+  notifyAt:      text('notify_at'),          // HH:MM — legacy single time (superseded by notifyTimes)
+  notifyTimes:   text('notify_times'),       // JSON string[] — array of HH:MM times, e.g. ["09:00","09:30"]
   priority:      text('priority').notNull().default('medium'),
   active:        integer('active', { mode: 'boolean' }).notNull().default(true),
   createdAt:     text('created_at').notNull(),

@@ -144,4 +144,10 @@ const existingCols = (table: string) =>
 if (!existingCols('routines').includes('notify_at')) {
   sqlite.exec(`ALTER TABLE routines ADD COLUMN notify_at TEXT`)
 }
+if (!existingCols('tasks').includes('notify_times')) {
+  sqlite.exec(`ALTER TABLE tasks ADD COLUMN notify_times TEXT`)
+}
+if (!existingCols('routines').includes('notify_times')) {
+  sqlite.exec(`ALTER TABLE routines ADD COLUMN notify_times TEXT`)
+}
 

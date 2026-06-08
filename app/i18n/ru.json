@@ -19,7 +19,8 @@
     "results": "Результаты",
     "never": "Никогда",
     "today": "Сегодня",
-    "yesterday": "Вчера"
+    "yesterday": "Вчера",
+    "try_again": "Попробовать снова"
   },
   "auth": {
     "title": "Daylik",
@@ -64,7 +65,9 @@
     "empty_hint_retainer": "Добавьте ретейнеры клиентов для отслеживания ежемесячной работы.",
     "create_project": "Создать проект",
     "create_retainer": "Создать ретейнер",
-    "new_task": "Задача"
+    "new_task": "Задача",
+    "import_project": "Импортировать проект",
+    "export_project": "Экспортировать проект"
   },
   "routines": {
     "title": "Привычки",
@@ -94,7 +97,15 @@
     "role": "Должность",
     "email": "Email",
     "last_contact": "Дата последнего контакта",
-    "tags": "Теги (через запятую)"
+    "tags": "Теги (через запятую)",
+    "relationships": {
+      "friend": "Друг",
+      "family": "Семья",
+      "colleague": "Коллега",
+      "client": "Клиент",
+      "mentor": "Ментор",
+      "other": "Другое"
+    }
   },
   "library": {
     "title": "Библиотека",
@@ -112,6 +123,7 @@
     "content": "Содержание",
     "entry": "Запись",
     "quote_text": "Цитата",
+    "write_placeholder": "Напишите что-нибудь…",
     "types": {
       "all": "Все",
       "note": "Заметка",
@@ -124,23 +136,49 @@
     "title": "Захват",
     "tap_to_speak": "Нажмите, чтобы говорить",
     "listening": "Слушаю…",
+    "tap_to_stop": "Нажмите, чтобы остановить",
     "processing": "Обрабатываю…",
+    "analyzing": "Анализирую…",
     "review": "Проверить и сохранить",
     "or_type": "Или напишите",
+    "type_instead": "Написать текстом",
     "type_placeholder": "Напишите, что у вас на уме…",
+    "analyze": "Анализировать",
     "drafts": "Черновики",
     "save_all": "Сохранить всё",
-    "saved": "Сохранено!"
+    "saving": "Сохраняю…",
+    "saved": "Сохранено!",
+    "transcript_label": "Вы сказали",
+    "nothing_recognized": "Не удалось распознать",
+    "nothing_recognized_hint": "Попробуйте перефразировать или добавьте вручную.",
+    "label_projects": "Проекты",
+    "label_tasks": "Задачи",
+    "label_routines": "Привычки",
+    "label_people": "Люди",
+    "label_notes": "Заметки",
+    "no_mic_title": "Микрофон недоступен",
+    "no_mic_hint": "Откройте приложение через HTTPS, чтобы использовать голос."
   },
   "task": {
+    "new": "Новая задача",
+    "edit": "Редактировать задачу",
+    "add": "Добавить задачу",
+    "title_label": "Название",
+    "title_placeholder": "Что нужно сделать?",
     "title": "Название",
     "description": "Описание",
+    "description_placeholder": "Добавьте подробности…",
     "project": "Проект",
     "status": "Статус",
     "priority": "Приоритет",
     "due_date": "Срок",
     "due_time": "Время",
-    "labels": "Теги (через запятую)",
+    "labels": "Теги",
+    "labels_placeholder": "дизайн, ревью, …",
+    "reminders": "Напоминания",
+    "reminders_empty": "Напоминаний нет",
+    "reminders_need_time": "Укажите время выполнения, чтобы добавить напоминание",
+    "add_reminder": "Добавить",
     "save": "Сохранить задачу",
     "priorities": {
       "low": "Низкий",
@@ -175,11 +213,31 @@
     }
   },
   "routine": {
+    "new": "Новая привычка",
+    "edit": "Редактировать привычку",
+    "add": "Добавить привычку",
+    "title_label": "Название",
+    "title_placeholder": "Зарядка, Чтение…",
     "title": "Название",
     "category": "Категория",
+    "category_placeholder": "Здоровье, Работа, Учёба…",
     "time": "Предпочтительное время",
     "days": "Дни повторения",
+    "at_least_one_day": "Выберите хотя бы один день",
     "priority": "Приоритет",
-    "save": "Сохранить привычку"
+    "reminders": "Напоминания",
+    "reminders_hint": "Пуш-уведомление в указанное время в активные дни",
+    "add_reminder_time": "Добавить время",
+    "notify_at": "Уведомить в",
+    "notify_at_placeholder": "ЧЧ:ММ",
+    "notify_at_hint": "Пуш-уведомление в это время в активные дни",
+    "save": "Сохранить привычку",
+    "times": {
+      "any": "Любое время",
+      "morning": "Утро",
+      "afternoon": "День",
+      "evening": "Вечер",
+      "night": "Ночь"
+    }
   }
 }

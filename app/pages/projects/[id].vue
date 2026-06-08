@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronLeft, Plus } from '@lucide/vue'
+import { ChevronLeft, Plus, Download } from '@lucide/vue'
 import { VueDraggable } from 'vue-draggable-plus'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
@@ -55,6 +55,40 @@ const showTaskModal  = ref(false)
 const selectedTask   = ref<Task | null>(null)
 const defaultStatus  = ref<TaskStatus>('todo')
 
+function exportProject() {
+  if (!project.value) return
+  const payload = {
+    version:    1,
+    exportedAt: new Date().toISOString(),
+    project: {
+      name:        project.value.name,
+      description: project.value.description,
+      color:       project.value.color,
+      icon:        project.value.icon,
+      status:      project.value.status,
+      type:        project.value.type,
+    },
+    tasks: tasksStore.byProject(id.value).map(t => ({
+      title:       t.title,
+      description: t.description,
+      status:      t.status,
+      priority:    t.priority,
+      dueDate:     t.dueDate,
+      dueTime:     t.dueTime,
+      labels:      t.labels,
+      notifyTimes: t.notifyTimes,
+    })),
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+  const url  = URL.createObjectURL(blob)
+  const a    = document.createElement('a')
+  const slug = project.value.name.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-')
+  a.href     = url
+  a.download = `daylik-${slug}-${new Date().toISOString().split('T')[0]}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 function openNew(status: TaskStatus = 'todo') {
   defaultStatus.value = status; selectedTask.value = null; showTaskModal.value = true
 }
@@ -84,6 +118,9 @@ function isTaskOverdue(task: Task) {
           <span class="text-xl">{{ project.icon }}</span>
           <h1 class="text-lg font-semibold truncate">{{ project.name }}</h1>
         </div>
+        <UiButton size="icon-sm" variant="ghost" title="Export project as JSON" @click="exportProject">
+          <Download :size="16" />
+        </UiButton>
         <UiButton size="sm" @click="openNew()">
           <Plus :size="14" /> Task
         </UiButton>

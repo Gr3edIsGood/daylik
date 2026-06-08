@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Plus, MoreHorizontal, RefreshCw } from '@lucide/vue'
+import { Plus, MoreHorizontal, RefreshCw, Upload } from '@lucide/vue'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
 import type { Project }     from '~/types'
+import { PROJECT_COLORS, PROJECT_ICONS } from '~/types'
 
 const projectsStore = useProjectsStore()
 const tasksStore    = useTasksStore()
@@ -11,9 +12,63 @@ const { t }         = useI18n()
 const showModal       = ref(false)
 const selectedProject = ref<Project | null>(null)
 const activeTab       = ref<'project' | 'retainer'>('project')
+const importError     = ref('')
+const importing       = ref(false)
 
 function openCreate()              { selectedProject.value = null; showModal.value = true }
 function openEdit(p: Project, e: Event) { e.stopPropagation(); selectedProject.value = p; showModal.value = true }
+
+function triggerImport() {
+  const input = document.createElement('input')
+  input.type   = 'file'
+  input.accept = '.json,application/json'
+  input.onchange = async (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0]
+    if (!file) return
+    importError.value = ''
+    importing.value   = true
+    try {
+      const text    = await file.text()
+      const payload = JSON.parse(text)
+      if (payload.version !== 1 || !payload.project || !Array.isArray(payload.tasks)) {
+        throw new Error('Invalid Daylik export file')
+      }
+      const proj = payload.project
+      // Avoid name clash — append "(imported)" if a project with same name exists
+      const exists = projectsStore.items.find(p => p.name.toLowerCase() === proj.name.toLowerCase())
+      const name   = exists ? `${proj.name} (imported)` : proj.name
+      const created = await projectsStore.add({
+        name,
+        description:  proj.description,
+        color:        proj.color || PROJECT_COLORS[0],
+        icon:         proj.icon  || PROJECT_ICONS[0],
+        status:       proj.status || 'active',
+        type:         proj.type  || 'project',
+      })
+      for (const task of payload.tasks) {
+        await tasksStore.add({
+          projectId:   created.id,
+          title:       task.title,
+          description: task.description,
+          status:      task.status   || 'todo',
+          priority:    task.priority || 'medium',
+          dueDate:     task.dueDate,
+          dueTime:     task.dueTime,
+          labels:      task.labels   || [],
+          notifyTimes: task.notifyTimes || [],
+        })
+      }
+      await navigateTo(`/projects/${created.id}`)
+    }
+    catch (err: any) {
+      importError.value = err.message || 'Import failed'
+    }
+    finally {
+      importing.value = false
+    }
+  }
+  input.click()
+}
 
 const openCount  = (id: string) => tasksStore.openByProject(id).length
 const doneCount  = (id: string) => tasksStore.completedByProject(id).length
@@ -38,10 +93,17 @@ const inboxProject = computed(() => projectsStore.items.find((p) => p.id === 'in
     <div class="sticky top-0 z-30 bg-background/90 backdrop-blur border-b border-border px-4 pt-safe pb-4">
       <div class="flex items-center justify-between mb-3">
         <h1 class="text-xl font-semibold">{{ t('projects.title') }}</h1>
-        <UiButton size="sm" @click="openCreate">
-          <Plus :size="14" /> {{ t('common.new') }}
-        </UiButton>
+        <div class="flex items-center gap-2">
+          <UiButton size="icon-sm" variant="ghost" :disabled="importing" title="Import project from JSON" @click="triggerImport">
+            <div v-if="importing" class="spinner w-4 h-4" />
+            <Upload v-else :size="16" />
+          </UiButton>
+          <UiButton size="sm" @click="openCreate">
+            <Plus :size="14" /> {{ t('common.new') }}
+          </UiButton>
+        </div>
       </div>
+      <p v-if="importError" class="text-xs text-destructive mb-2">{{ importError }}</p>
       <!-- Tabs: Projects vs Retainers -->
       <UiTabs v-model="activeTab">
         <UiTabsList class="w-full">

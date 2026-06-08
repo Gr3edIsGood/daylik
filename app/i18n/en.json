@@ -19,7 +19,8 @@
     "results": "Results",
     "never": "Never",
     "today": "Today",
-    "yesterday": "Yesterday"
+    "yesterday": "Yesterday",
+    "try_again": "Try again"
   },
   "auth": {
     "title": "Daylik",
@@ -64,7 +65,9 @@
     "empty_hint_retainer": "Add ongoing client retainers to track monthly recurring work.",
     "create_project": "Create project",
     "create_retainer": "Create retainer",
-    "new_task": "Task"
+    "new_task": "Task",
+    "import_project": "Import project",
+    "export_project": "Export project"
   },
   "routines": {
     "title": "Routines",
@@ -94,7 +97,15 @@
     "role": "Role",
     "email": "Email",
     "last_contact": "Last contact date",
-    "tags": "Tags (comma-separated)"
+    "tags": "Tags (comma-separated)",
+    "relationships": {
+      "friend": "Friend",
+      "family": "Family",
+      "colleague": "Colleague",
+      "client": "Client",
+      "mentor": "Mentor",
+      "other": "Other"
+    }
   },
   "library": {
     "title": "Library",
@@ -112,6 +123,7 @@
     "content": "Content",
     "entry": "Entry",
     "quote_text": "Quote",
+    "write_placeholder": "Write something…",
     "types": {
       "all": "All",
       "note": "Note",
@@ -124,23 +136,49 @@
     "title": "Capture",
     "tap_to_speak": "Tap to speak",
     "listening": "Listening…",
+    "tap_to_stop": "Tap to stop",
     "processing": "Processing…",
+    "analyzing": "Analyzing…",
     "review": "Review & Save",
     "or_type": "Or type it out",
+    "type_instead": "Type instead",
     "type_placeholder": "Write what's on your mind…",
+    "analyze": "Analyze",
     "drafts": "Drafts",
     "save_all": "Save All",
-    "saved": "Saved!"
+    "saving": "Saving…",
+    "saved": "Saved!",
+    "transcript_label": "You said",
+    "nothing_recognized": "Didn't catch that",
+    "nothing_recognized_hint": "Try rephrasing or add items manually.",
+    "label_projects": "Projects",
+    "label_tasks": "Tasks",
+    "label_routines": "Routines",
+    "label_people": "People",
+    "label_notes": "Notes",
+    "no_mic_title": "Microphone unavailable",
+    "no_mic_hint": "Open via HTTPS to use voice, or type your request below."
   },
   "task": {
+    "new": "New Task",
+    "edit": "Edit Task",
+    "add": "Add Task",
+    "title_label": "Title",
+    "title_placeholder": "What needs to be done?",
     "title": "Title",
     "description": "Description",
+    "description_placeholder": "Add more details…",
     "project": "Project",
     "status": "Status",
     "priority": "Priority",
     "due_date": "Due date",
     "due_time": "Time",
-    "labels": "Labels (comma-separated)",
+    "labels": "Labels",
+    "labels_placeholder": "design, review, …",
+    "reminders": "Reminders",
+    "reminders_empty": "No reminders set",
+    "reminders_need_time": "Set a due time to add reminders",
+    "add_reminder": "Add reminder",
     "save": "Save task",
     "priorities": {
       "low": "Low",
@@ -175,11 +213,31 @@
     }
   },
   "routine": {
+    "new": "New Routine",
+    "edit": "Edit Routine",
+    "add": "Add Routine",
+    "title_label": "Title",
+    "title_placeholder": "Morning workout, Read…",
     "title": "Title",
     "category": "Category",
+    "category_placeholder": "Health, Work, Learning…",
     "time": "Preferred time",
     "days": "Repeat days",
+    "at_least_one_day": "Pick at least one day",
     "priority": "Priority",
-    "save": "Save routine"
+    "reminders": "Reminders",
+    "reminders_hint": "Push notification on active days at these times",
+    "add_reminder_time": "Add time",
+    "notify_at": "Notify at",
+    "notify_at_placeholder": "HH:MM",
+    "notify_at_hint": "Push notification at this time on active days",
+    "save": "Save routine",
+    "times": {
+      "any": "Any time",
+      "morning": "Morning",
+      "afternoon": "Afternoon",
+      "evening": "Evening",
+      "night": "Night"
+    }
   }
 }

@@ -11,7 +11,10 @@ export default defineEventHandler(async (event) => {
     const { id, _action, ...data } = body
     db.update(tasks).set({
       ...data,
-      labels:    JSON.stringify(data.labels ?? []),
+      labels:      JSON.stringify(data.labels ?? []),
+      notifyTimes: data.notifyTimes !== undefined
+        ? (data.notifyTimes?.length ? JSON.stringify(data.notifyTimes) : null)
+        : undefined,
       updatedAt: now,
     }).where(and(eq(tasks.id, id), eq(tasks.userId, userId))).run()
     return { ok: true }
@@ -34,9 +37,10 @@ export default defineEventHandler(async (event) => {
     dueDate:     body.dueDate ?? null,
     dueTime:     body.dueTime ?? null,
     labels:      JSON.stringify(body.labels ?? []),
+    notifyTimes: body.notifyTimes?.length ? JSON.stringify(body.notifyTimes) : null,
     createdAt:   now,
     updatedAt:   now,
   }
   db.insert(tasks).values(row).run()
-  return { ...row, labels: body.labels ?? [] }
+  return { ...row, labels: body.labels ?? [], notifyTimes: body.notifyTimes ?? [] }
 })

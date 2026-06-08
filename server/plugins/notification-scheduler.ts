@@ -1,8 +1,10 @@
 /**
  * Notification scheduler — runs every 60 seconds in production.
  * Checks for:
- *   • Routines whose notifyAt time matches the current HH:MM
- *   • Tasks whose (dueDate+dueTime - taskNotifyMinsBefore) matches now
+ *   • Routines whose notifyTimes[] contains the current HH:MM
+ *     (falls back to legacy notifyAt for rows not yet migrated)
+ *   • Tasks whose notifyTimes[] contains a "minutes before" value that matches now
+ *     (falls back to subscription-level taskNotifyMinsBefore for tasks without notifyTimes)
  */
 
 import { db } from '../db/index'
@@ -32,30 +34,40 @@ async function sendPush(sub: { endpoint: string; p256dh: string; auth: string },
 async function tick() {
   if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) return
 
-  const hhmm  = nowHHMM()
-  const today = todayStr()
+  const hhmm    = nowHHMM()
+  const today   = todayStr()
   const dayKeys = ['sun','mon','tue','wed','thu','fri','sat']
   const todayKey = dayKeys[new Date().getDay()]
 
-  // ── Routines ────────────────────────────────────────────────────────────────
-  const dueRoutines = db.select().from(routines)
-    .where(and(isNotNull(routines.notifyAt), eq(routines.notifyAt, hhmm)))
-    .all()
+  // ── Routines ─────────────────────────────────────────────────────────────────
+  const allRoutines = db.select().from(routines).all()
 
-  for (const r of dueRoutines) {
+  for (const r of allRoutines) {
     if (!r.active) continue
     const days = JSON.parse(r.repeatDays ?? '[]') as string[]
     if (!days.includes(todayKey)) continue
+
+    // New style: notifyTimes JSON array. Fallback: legacy notifyAt single value.
+    const times: string[] = r.notifyTimes
+      ? (JSON.parse(r.notifyTimes) as string[])
+      : (r.notifyAt ? [r.notifyAt] : [])
+
+    if (!times.includes(hhmm)) continue
 
     const subs = db.select().from(pushSubscriptions)
       .where(eq(pushSubscriptions.userId, r.userId)).all()
 
     for (const sub of subs) {
-      await sendPush(sub, { title: r.title, body: 'Time for your routine ✅', tag: `routine-${r.id}`, url: '/' })
+      await sendPush(sub, {
+        title: r.title,
+        body:  'Time for your routine ✅',
+        tag:   `routine-${r.id}`,
+        url:   '/',
+      })
     }
   }
 
-  // ── Tasks ────────────────────────────────────────────────────────────────────
+  // ── Tasks ─────────────────────────────────────────────────────────────────────
   const todayTasks = db.select().from(tasks)
     .where(and(isNotNull(tasks.dueTime), eq(tasks.dueDate, today)))
     .all()
@@ -67,22 +79,40 @@ async function tick() {
     if (task.status === 'done' || task.status === 'skipped') continue
     const [h, m]     = task.dueTime!.split(':').map(Number)
     const dueMinutes = h * 60 + m
+    const diff       = dueMinutes - nowMinutes
 
     const subs = db.select().from(pushSubscriptions)
-      .where(and(eq(pushSubscriptions.userId, task.userId), isNotNull(pushSubscriptions.taskNotifyMinsBefore)))
-      .all()
+      .where(eq(pushSubscriptions.userId, task.userId)).all()
+
+    // Per-task notify times (new style)
+    const taskNotifyMins: number[] = task.notifyTimes ? JSON.parse(task.notifyTimes) : []
 
     for (const sub of subs) {
-      const minsBefore = sub.taskNotifyMinsBefore ?? 30
-      const diff = dueMinutes - nowMinutes
-      // Allow ±1 min window to handle scheduler timing drift
-      if (diff >= minsBefore - 1 && diff <= minsBefore) {
-        await sendPush(sub, {
-          title: task.title,
-          body:  `Due in ${minsBefore} minutes`,
-          tag:   `task-${task.id}`,
-          url:   '/projects',
-        })
+      if (taskNotifyMins.length > 0) {
+        // New style: each value in the task's notifyTimes array
+        for (const minsBefore of taskNotifyMins) {
+          // Allow ±1 min window to handle scheduler timing drift
+          if (diff >= minsBefore - 1 && diff <= minsBefore) {
+            await sendPush(sub, {
+              title: task.title,
+              body:  `Due in ${minsBefore < 60 ? `${minsBefore} min` : `${minsBefore / 60} hr`}`,
+              tag:   `task-${task.id}-${minsBefore}`,
+              url:   '/projects',
+            })
+          }
+        }
+      }
+      else if (sub.taskNotifyMinsBefore != null) {
+        // Legacy style: subscription-level default
+        const minsBefore = sub.taskNotifyMinsBefore
+        if (diff >= minsBefore - 1 && diff <= minsBefore) {
+          await sendPush(sub, {
+            title: task.title,
+            body:  `Due in ${minsBefore} min`,
+            tag:   `task-${task.id}`,
+            url:   '/projects',
+          })
+        }
       }
     }
   }

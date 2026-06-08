@@ -11,22 +11,28 @@ const { t } = useI18n()
 const form = reactive({
   title: '', category: '',
   repeatDays: [...ALL_DAYS] as RepeatDay[],
-  preferredTime: '', notifyAt: '', priority: 'medium' as TaskPriority, active: true,
+  preferredTime: '', priority: 'medium' as TaskPriority, active: true,
+  notifyTimes: [] as string[],  // array of HH:MM strings
 })
 
 watch(() => props.show, (v) => {
   if (!v) return
   if (props.routine) {
+    // notifyTimes from store (GET handler already migrates legacy notifyAt → array)
+    const times = props.routine.notifyTimes?.length
+      ? [...props.routine.notifyTimes]
+      : (props.routine.notifyAt ? [props.routine.notifyAt] : [])
     Object.assign(form, {
       title: props.routine.title, category: props.routine.category,
       repeatDays: [...props.routine.repeatDays], preferredTime: props.routine.preferredTime || '',
-      notifyAt: props.routine.notifyAt || '',
       priority: props.routine.priority, active: props.routine.active,
+      notifyTimes: times,
     })
   } else {
     Object.assign(form, {
       title: '', category: '', repeatDays: [...ALL_DAYS],
-      preferredTime: '', notifyAt: '', priority: 'medium', active: true,
+      preferredTime: '', priority: 'medium', active: true,
+      notifyTimes: [],
     })
   }
 }, { immediate: true })
@@ -37,14 +43,24 @@ function toggleDay(day: RepeatDay) {
   else form.repeatDays.push(day)
 }
 
+function addNotifyTime() {
+  form.notifyTimes.push('09:00')
+}
+
+function removeNotifyTime(idx: number) {
+  form.notifyTimes.splice(idx, 1)
+}
+
 async function save() {
   if (!form.title.trim() || form.repeatDays.length === 0) return
+  // Deduplicate and sort times
+  const notifyTimes = [...new Set(form.notifyTimes.filter(t => /^\d{2}:\d{2}$/.test(t)))].sort()
   let saved: Routine
   if (props.routine) {
     await store.update(props.routine.id, {
       title: form.title.trim(), category: form.category.trim() || 'General',
       repeatDays: [...form.repeatDays], preferredTime: form.preferredTime || undefined,
-      notifyAt: form.notifyAt || undefined,
+      notifyTimes,
       priority: form.priority, active: form.active,
     })
     saved = store.byId(props.routine.id)!
@@ -52,7 +68,7 @@ async function save() {
     saved = await store.add({
       title: form.title.trim(), category: form.category.trim() || 'General',
       repeatDays: [...form.repeatDays], preferredTime: form.preferredTime || undefined,
-      notifyAt: form.notifyAt || undefined,
+      notifyTimes,
       priority: form.priority, active: form.active,
     })
   }
@@ -117,23 +133,34 @@ const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-
         </div>
       </div>
 
-      <!-- Notification time -->
+      <!-- Reminders — array of HH:MM times -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground">{{ t('routine.notify_at') }}</label>
-        <div class="flex items-center gap-2 mt-1">
-          <UiInput
-            v-model="form.notifyAt"
-            type="time"
-            class="flex-1"
-            :placeholder="t('routine.notify_at_placeholder')"
-          />
+        <label class="text-xs font-medium text-muted-foreground">{{ t('routine.reminders') }}</label>
+        <div class="mt-1.5 space-y-1.5">
+          <div
+            v-for="(_, idx) in form.notifyTimes"
+            :key="idx"
+            class="flex items-center gap-2"
+          >
+            <UiInput
+              v-model="form.notifyTimes[idx]"
+              type="time"
+              class="flex-1"
+            />
+            <button
+              class="shrink-0 text-sm text-muted-foreground hover:text-destructive transition-colors px-1"
+              @click="removeNotifyTime(idx)"
+            >✕</button>
+          </div>
+
           <button
-            v-if="form.notifyAt"
-            class="text-xs text-muted-foreground hover:text-foreground"
-            @click="form.notifyAt = ''"
-          >{{ t('common.cancel') }}</button>
+            class="inline-flex items-center gap-1 rounded-full border border-dashed border-muted-foreground/40 px-2.5 py-1 text-xs text-muted-foreground hover:border-primary hover:text-primary transition-colors"
+            @click="addNotifyTime"
+          >
+            + {{ t('routine.add_reminder_time') }}
+          </button>
         </div>
-        <p class="text-xs text-muted-foreground mt-1">{{ t('routine.notify_at_hint') }}</p>
+        <p class="text-xs text-muted-foreground mt-1">{{ t('routine.reminders_hint') }}</p>
       </div>
     </div>
 
