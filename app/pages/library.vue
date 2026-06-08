@@ -4,7 +4,8 @@ import { useLibraryStore } from '~/stores/library'
 import type { LibraryItem, LibraryItemType } from '~/types'
 
 const libraryStore = useLibraryStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const localeMap: Record<string, string> = { en: 'en-US', ru: 'ru-RU' }
 
 const searchQuery  = ref('')
 const activeType   = ref<LibraryItemType | 'all'>('all')
@@ -81,7 +82,7 @@ function saveItem() {
 }
 
 function formatDate(str: string) {
-  return new Date(str).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return new Date(str).toLocaleDateString(localeMap[locale.value] ?? 'en-US', { month: 'short', day: 'numeric' })
 }
 </script>
 
@@ -205,12 +206,12 @@ function formatDate(str: string) {
 
           <div v-if="form.type === 'highlight' || form.type === 'quote'">
             <label class="text-xs font-medium text-muted-foreground">{{ t('library.source') }}</label>
-            <UiInput v-model="form.source" placeholder="Source…" class="mt-1" />
+            <UiInput v-model="form.source" :placeholder="t('library.source_placeholder')" class="mt-1" />
           </div>
 
           <div>
             <label class="text-xs font-medium text-muted-foreground">{{ t('library.tags') }}</label>
-            <UiInput v-model="form.tags" placeholder="idea, book, work" class="mt-1" />
+            <UiInput v-model="form.tags" :placeholder="t('library.tags_placeholder')" class="mt-1" />
           </div>
 
           <label class="flex items-center gap-2 cursor-pointer">

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-defineProps<{ name: string; active?: boolean }>()
+const props = defineProps<{ name: string; active?: boolean; size?: number; strokeWidth?: number }>()
 </script>
 
 <template>
   <svg
-    width="23" height="23" viewBox="0 0 24 24" fill="none"
+    :width="props.size ?? 23" :height="props.size ?? 23" viewBox="0 0 24 24" fill="none"
     stroke="currentColor"
-    :stroke-width="active ? 2.4 : 2"
+    :stroke-width="props.strokeWidth ?? (props.active ? 2.4 : 2)"
     stroke-linecap="round"
     stroke-linejoin="round"
   >

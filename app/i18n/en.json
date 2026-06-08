@@ -6,6 +6,12 @@
     "people": "People",
     "library": "Library"
   },
+  "act": {
+    "voiceAdd": "Voice Add",
+    "newTask": "New task",
+    "newProject": "New project",
+    "newRoutine": "New routine"
+  },
   "common": {
     "add": "Add",
     "save": "Save",
@@ -30,7 +36,20 @@
     "setup": "Set up Passkey",
     "unlock": "Unlock with Passkey",
     "setup_hint": "Create a passkey to protect your data. Uses Face ID, Touch ID, or Windows Hello.",
-    "unlock_hint": "Authenticate with your device biometrics or security key."
+    "unlock_hint": "Authenticate with your device biometrics or security key.",
+    "tab_login": "Sign in",
+    "tab_register": "Register",
+    "username_placeholder": "Username",
+    "display_name_placeholder": "Display name (optional)",
+    "pw_placeholder": "Password",
+    "pw_confirm_placeholder": "Confirm password",
+    "login": "Sign in",
+    "register": "Create account",
+    "error_username_empty": "Username is required",
+    "error_pw_empty": "Password is required",
+    "error_pw_short": "Password must be at least 6 characters",
+    "error_pw_mismatch": "Passwords don't match",
+    "error_generic": "Something went wrong"
   },
   "push": {
     "title": "Push Notifications",
@@ -63,7 +82,14 @@
     "routines": "Routines",
     "due_today": "Due Today",
     "no_tasks": "Nothing due today",
-    "add_task": "Add task"
+    "add_task": "Add task",
+    "all_done": "All done!",
+    "momentum": "{done} of {total}",
+    "remaining": "{routines} routines, {tasks} tasks left",
+    "add_to_start": "Add tasks or routines to get started",
+    "quick_voice": "Voice",
+    "quick_voice_hint": "Just say it out loud",
+    "quick_add": "Quick add"
   },
   "projects": {
     "title": "Projects",
@@ -80,7 +106,11 @@
     "create_retainer": "Create retainer",
     "new_task": "Task",
     "import_project": "Import project",
-    "export_project": "Export project"
+    "export_project": "Export project",
+    "count": "{n} projects",
+    "not_found": "Project not found",
+    "import_invalid": "Invalid Daylik export file",
+    "import_failed": "Import failed"
   },
   "routines": {
     "title": "Routines",
@@ -89,7 +119,15 @@
     "best_streak": "Best streak: {n} days",
     "add": "Add routine",
     "all": "All",
+    "paused": "Paused",
     "activeCount": "{n} active"
+  },
+  "stat": {
+    "routinesLeft": "Routines left",
+    "tasksDue": "Tasks due",
+    "overdue": "Overdue",
+    "open": "open",
+    "done": "done"
   },
   "people": {
     "title": "People",
@@ -98,7 +136,13 @@
     "all": "All People",
     "results": "Results",
     "no_contacts": "No contacts yet",
+    "no_contacts_yet": "No contacts yet",
+    "no_matches": "No matches found",
     "last": "Last:",
+    "last_contact_label": "Last contact:",
+    "full_name_placeholder": "Full name",
+    "months_ago": "{n}mo ago",
+    "years_ago": "{n}y ago",
     "reached_out": "Reached out",
     "add_someone": "Add someone",
     "add_person": "Add person",
@@ -131,6 +175,11 @@
     "edit_item": "Edit item",
     "type": "Type",
     "title_field": "Title (optional)",
+    "title_placeholder": "Title…",
+    "quote_placeholder": "Enter quote…",
+    "source_placeholder": "Source…",
+    "tags_placeholder": "idea, book, work",
+    "save_changes": "Save changes",
     "source": "Source (book / person / URL)",
     "tags": "Tags (comma-separated)",
     "favorite": "Mark as favorite",
@@ -171,7 +220,8 @@
     "label_people": "People",
     "label_notes": "Notes",
     "no_mic_title": "Microphone unavailable",
-    "no_mic_hint": "Open via HTTPS to use voice, or type your request below."
+    "no_mic_hint": "Open via HTTPS to use voice, or type your request below.",
+    "badge_project": "Project"
   },
   "task": {
     "new": "New Task",
@@ -209,8 +259,14 @@
     }
   },
   "project": {
+    "new": "New Project",
+    "edit": "Edit Project",
+    "create": "Create project",
     "name": "Name",
+    "name_placeholder": "Project name",
     "description": "Description (optional)",
+    "description_placeholder": "What is this project about?",
+    "type": "Type",
     "color": "Color",
     "icon": "Icon",
     "status": "Status",

@@ -6,6 +6,12 @@
     "people": "Люди",
     "library": "Библиотека"
   },
+  "act": {
+    "voiceAdd": "Голосовой ввод",
+    "newTask": "Новая задача",
+    "newProject": "Новый проект",
+    "newRoutine": "Новая привычка"
+  },
   "common": {
     "add": "Добавить",
     "save": "Сохранить",
@@ -30,7 +36,20 @@
     "setup": "Создать ключ доступа",
     "unlock": "Разблокировать ключом",
     "setup_hint": "Создайте ключ доступа для защиты данных. Используется Face ID, Touch ID или Windows Hello.",
-    "unlock_hint": "Подтвердите личность через биометрию или ключ безопасности."
+    "unlock_hint": "Подтвердите личность через биометрию или ключ безопасности.",
+    "tab_login": "Войти",
+    "tab_register": "Регистрация",
+    "username_placeholder": "Имя пользователя",
+    "display_name_placeholder": "Отображаемое имя (необязательно)",
+    "pw_placeholder": "Пароль",
+    "pw_confirm_placeholder": "Подтвердите пароль",
+    "login": "Войти",
+    "register": "Создать аккаунт",
+    "error_username_empty": "Введите имя пользователя",
+    "error_pw_empty": "Введите пароль",
+    "error_pw_short": "Минимум 6 символов",
+    "error_pw_mismatch": "Пароли не совпадают",
+    "error_generic": "Что-то пошло не так"
   },
   "push": {
     "title": "Пуш-уведомления",
@@ -63,7 +82,14 @@
     "routines": "Привычки",
     "due_today": "На сегодня",
     "no_tasks": "На сегодня ничего нет",
-    "add_task": "Добавить задачу"
+    "add_task": "Добавить задачу",
+    "all_done": "Всё сделано!",
+    "momentum": "{done} из {total}",
+    "remaining": "осталось привычек: {routines}, задач: {tasks}",
+    "add_to_start": "Добавьте задачи или привычки для начала",
+    "quick_voice": "Голосом",
+    "quick_voice_hint": "Просто скажите вслух",
+    "quick_add": "Быстро"
   },
   "projects": {
     "title": "Проекты",
@@ -80,7 +106,11 @@
     "create_retainer": "Создать ретейнер",
     "new_task": "Задача",
     "import_project": "Импортировать проект",
-    "export_project": "Экспортировать проект"
+    "export_project": "Экспортировать проект",
+    "count": "{n} проектов",
+    "not_found": "Проект не найден",
+    "import_invalid": "Неверный формат файла экспорта",
+    "import_failed": "Ошибка импорта"
   },
   "routines": {
     "title": "Привычки",
@@ -89,7 +119,15 @@
     "best_streak": "Рекорд: {n} дней",
     "add": "Добавить привычку",
     "all": "Все",
+    "paused": "Приостановлены",
     "activeCount": "{n} активных"
+  },
+  "stat": {
+    "routinesLeft": "Привычек осталось",
+    "tasksDue": "Задач на сегодня",
+    "overdue": "Просрочено",
+    "open": "открыто",
+    "done": "готово"
   },
   "people": {
     "title": "Люди",
@@ -98,7 +136,13 @@
     "all": "Все люди",
     "results": "Результаты",
     "no_contacts": "Нет контактов",
+    "no_contacts_yet": "Контактов пока нет",
+    "no_matches": "Ничего не найдено",
     "last": "Последний раз:",
+    "last_contact_label": "Последний контакт:",
+    "full_name_placeholder": "Полное имя",
+    "months_ago": "{n} мес. назад",
+    "years_ago": "{n} г. назад",
     "reached_out": "Связался",
     "add_someone": "Добавить",
     "add_person": "Добавить человека",
@@ -131,6 +175,11 @@
     "edit_item": "Редактировать",
     "type": "Тип",
     "title_field": "Заголовок (необязательно)",
+    "title_placeholder": "Название…",
+    "quote_placeholder": "Введите цитату…",
+    "source_placeholder": "Источник…",
+    "tags_placeholder": "идея, книга, работа",
+    "save_changes": "Сохранить изменения",
     "source": "Источник (книга / человек / URL)",
     "tags": "Теги (через запятую)",
     "favorite": "Добавить в избранное",
@@ -171,7 +220,8 @@
     "label_people": "Люди",
     "label_notes": "Заметки",
     "no_mic_title": "Микрофон недоступен",
-    "no_mic_hint": "Откройте приложение через HTTPS, чтобы использовать голос."
+    "no_mic_hint": "Откройте приложение через HTTPS, чтобы использовать голос.",
+    "badge_project": "Проект"
   },
   "task": {
     "new": "Новая задача",
@@ -209,8 +259,14 @@
     }
   },
   "project": {
+    "new": "Новый проект",
+    "edit": "Редактировать проект",
+    "create": "Создать проект",
     "name": "Название",
+    "name_placeholder": "Название проекта",
     "description": "Описание (необязательно)",
+    "description_placeholder": "О чём этот проект?",
+    "type": "Тип",
     "color": "Цвет",
     "icon": "Иконка",
     "status": "Статус",

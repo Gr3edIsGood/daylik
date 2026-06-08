@@ -33,8 +33,8 @@ function daysSince(dateStr?: string) {
   if (d === 0) return t('common.today')
   if (d === 1) return t('common.yesterday')
   if (d < 30)  return t('today.days_ago', { n: d })
-  if (d < 365) return `${Math.floor(d / 30)}mo ago`
-  return `${Math.floor(d / 365)}y ago`
+  if (d < 365) return t('people.months_ago', { n: Math.floor(d / 30) })
+  return t('people.years_ago', { n: Math.floor(d / 365) })
 }
 
 // ── Add form ──────────────────────────────────────────────────────────────────
@@ -114,7 +114,7 @@ function openContact(c: Contact) {
             <UiAvatar :name="c.name" :color="c.color" size="sm" />
             <div class="flex-1 min-w-0">
               <p class="text-sm font-medium truncate">{{ c.name }}</p>
-              <p class="text-xs text-amber-600">Last: {{ daysSince(c.lastContactDate) ?? 'Never' }}</p>
+              <p class="text-xs text-amber-600">{{ t('people.last') }} {{ daysSince(c.lastContactDate) ?? t('common.never') }}</p>
             </div>
             <UiButton size="sm" variant="outline" class="text-xs h-7 px-2 flex-shrink-0"
               @click.stop="contactsStore.markContacted(c.id)">
@@ -150,7 +150,7 @@ function openContact(c: Contact) {
             <div class="flex-1 min-w-0">
               <p class="text-sm font-medium truncate">{{ c.name }}</p>
               <p class="text-xs text-muted-foreground truncate">
-                <span>{{ c.relationship }}</span>
+                <span>{{ t(`people.relationships.${c.relationship}`, c.relationship) }}</span>
                 <span v-if="c.company"> · {{ c.company }}</span>
               </p>
             </div>
@@ -175,7 +175,7 @@ function openContact(c: Contact) {
         <div class="space-y-3 mt-4">
           <div>
             <label class="text-xs font-medium text-muted-foreground">{{ t('people.name') }}</label>
-            <UiInput v-model="form.name" placeholder="Full name" class="mt-1" />
+            <UiInput v-model="form.name" :placeholder="t('people.full_name_placeholder')" class="mt-1" />
           </div>
           <div>
             <label class="text-xs font-medium text-muted-foreground">{{ t('people.relationship') }}</label>

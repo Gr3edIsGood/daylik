@@ -2,8 +2,16 @@
 import type { Routine } from '~/types'
 import { ALL_DAYS, DAY_LABELS } from '~/types'
 
-defineProps<{ routine: Routine }>()
+const props = defineProps<{ routine: Routine }>()
 const emit = defineEmits<{ click: []; toggle: [] }>()
+const { t } = useI18n()
+
+const timeLabel = computed(() => {
+  const time = props.routine.preferredTime
+  if (!time) return t('routine.times.any')
+  const key = `routine.times.${time}` as const
+  return t(key) || time
+})
 </script>
 
 <template>
@@ -35,7 +43,7 @@ const emit = defineEmits<{ click: []; toggle: [] }>()
           >{{ DAY_LABELS[day]?.[0] ?? day[0].toUpperCase() }}</span>
         </div>
         <span class="text-[11.5px] text-muted-foreground font-semibold">
-          {{ routine.preferredTime || 'any' }}
+          {{ timeLabel }}
         </span>
       </div>
     </div>

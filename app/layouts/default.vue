@@ -18,9 +18,11 @@ const { clear: clearSession, session } = useUserSession()
 const { isDark, toggleDark }  = useTheme()
 const { locale, setLocale, t } = useI18n()
 
-const { showSettings, showVoice } = useAppState()
+const { showSettings, showVoice, showNewTask } = useAppState()
 const { navConfig, toggle: toggleNav } = useNavConfig()
 const push = reactive(usePushNotifications())
+
+const isDesktop = useIsDesktop()
 
 // Accent color
 const currentAccent = ref<AccentColor>('blue')
@@ -54,12 +56,26 @@ if (import.meta.client) {
 </script>
 
 <template>
-  <div class="min-h-screen bg-background">
-    <slot />
-    <LayoutBottomNav />
+  <div class="bg-background" style="min-height: 100dvh;">
+    <!-- ── Desktop layout (≥900px): sidebar + main ── -->
+    <template v-if="isDesktop">
+      <div style="display: flex; height: 100dvh; overflow: hidden;">
+        <LayoutDesktopSidebar />
+        <main style="flex: 1; min-width: 0; height: 100%; overflow-y: auto; position: relative;">
+          <slot />
+        </main>
+      </div>
+    </template>
 
-    <!-- Global voice capture sheet -->
+    <!-- ── Mobile layout (<900px): slot + bottom nav ── -->
+    <template v-else>
+      <slot />
+      <LayoutBottomNav />
+    </template>
+
+    <!-- ── Global overlays (both breakpoints) ── -->
     <Teleport to="body">
+      <!-- Voice capture sheet -->
       <Transition
         enter-active-class="transition-all duration-300 ease-out"
         enter-from-class="opacity-0"
@@ -68,18 +84,40 @@ if (import.meta.client) {
         leave-from-class="opacity-100"
         leave-to-class="opacity-0"
       >
-        <div v-if="showVoice" class="fixed inset-0 z-50 flex flex-col justify-end" style="background: var(--scrim); backdrop-filter: blur(2px)" @click.self="showVoice = false">
-          <div class="bg-card rounded-t-3xl" style="max-height: 92dvh; animation: sheet-up .32s cubic-bezier(.2,.85,.25,1)">
+        <div
+          v-if="showVoice"
+          class="fixed inset-0 z-50 flex flex-col justify-end"
+          style="background: var(--scrim); backdrop-filter: blur(2px)"
+          @click.self="showVoice = false"
+        >
+          <div
+            class="bg-card rounded-t-3xl"
+            style="max-height: 92dvh; animation: sheet-up .32s cubic-bezier(.2,.85,.25,1)"
+          >
             <div class="w-10 h-1.5 rounded-full bg-border mx-auto mt-3 mb-1" />
             <VoiceCapture @done="showVoice = false" />
           </div>
         </div>
       </Transition>
+
+      <!-- Global new task modal (for desktop sidebar button) -->
+      <ModalsTaskModal
+        :show="showNewTask"
+        :task="null"
+        @close="showNewTask = false"
+        @saved="showNewTask = false"
+      />
     </Teleport>
 
     <!-- Settings sheet -->
     <UiSheet :open="showSettings" @update:open="showSettings = $event">
-      <UiSheetContent side="bottom" class="flex flex-col" style="max-height: 88dvh; padding-bottom: env(safe-area-inset-bottom)">
+      <UiSheetContent
+        :side="isDesktop ? 'right' : 'bottom'"
+        class="flex flex-col"
+        :style="isDesktop
+          ? 'width: 360px; max-height: 100dvh; padding-bottom: 16px;'
+          : 'max-height: 88dvh; padding-bottom: env(safe-area-inset-bottom)'"
+      >
         <UiSheetHeader class="flex-shrink-0 pb-2">
           <UiSheetTitle>{{ t('settings.title') }}</UiSheetTitle>
           <p v-if="session?.user?.displayName" class="text-sm text-muted-foreground">
@@ -115,7 +153,7 @@ if (import.meta.client) {
           <!-- Accent color -->
           <div>
             <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
-              {{ t('settings.accent', 'Accent color') }}
+              {{ t('settings.accent') }}
             </p>
             <div class="flex gap-3 flex-wrap">
               <button
@@ -198,7 +236,7 @@ if (import.meta.client) {
           <!-- Nav tabs: People & Library toggles -->
           <div>
             <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
-              {{ t('settings.nav_tabs', 'Navigation tabs') }}
+              {{ t('settings.nav_tabs') }}
             </p>
             <div class="space-y-2">
               <!-- People toggle -->
