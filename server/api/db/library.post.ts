@@ -14,11 +14,13 @@ export default defineEventHandler(async (event) => {
       tags: JSON.stringify(data.tags ?? []),
       updatedAt: now,
     }).where(and(eq(libraryItems.id, id), eq(libraryItems.userId, userId))).run()
+    broadcastSync(userId, 'library')
     return { ok: true }
   }
 
   if (body._action === 'delete') {
     db.delete(libraryItems).where(and(eq(libraryItems.id, body.id), eq(libraryItems.userId, userId))).run()
+    broadcastSync(userId, 'library')
     return { ok: true }
   }
 
@@ -35,5 +37,6 @@ export default defineEventHandler(async (event) => {
     updatedAt: now,
   }
   db.insert(libraryItems).values(row).run()
+  broadcastSync(userId, 'library')
   return { ...row, tags: body.tags ?? [] }
 })

@@ -6,20 +6,26 @@ import { useRoutinesStore } from '~/stores/routines'
 const route          = useRoute()
 const { t }          = useI18n()
 const { showVoice, showSettings, showNewTask } = useAppState()
+const { navConfig }  = useNavConfig()
 const tasksStore     = useTasksStore()
 const projectsStore  = useProjectsStore()
 const routinesStore  = useRoutinesStore()
 
-// Badge counts matching desktop.jsx
+// Badge counts
 const dueCount       = computed(() => tasksStore.dueToday?.length ?? 0)
 const activeProjects = computed(() => projectsStore.items.filter(p => p.status === 'active').length)
 const activeRoutines = computed(() => routinesStore.items.filter(r => r.active).length)
 
-const navItems = computed(() => [
-  { path: '/',         icon: 'today',    label: t('nav.today'),    badge: dueCount.value      },
-  { path: '/projects', icon: 'projects', label: t('nav.projects'), badge: activeProjects.value },
-  { path: '/routines', icon: 'routines', label: t('nav.routines'), badge: activeRoutines.value },
-])
+const navItems = computed(() => {
+  const items = [
+    { path: '/',         icon: 'today',    label: t('nav.today'),    badge: dueCount.value       },
+    { path: '/projects', icon: 'projects', label: t('nav.projects'), badge: activeProjects.value },
+    { path: '/routines', icon: 'routines', label: t('nav.routines'), badge: activeRoutines.value },
+  ]
+  if (navConfig.value.showPeople)  items.push({ path: '/people',  icon: 'people',  label: t('nav.people'),  badge: 0 })
+  if (navConfig.value.showLibrary) items.push({ path: '/library', icon: 'library', label: t('nav.library'), badge: 0 })
+  return items
+})
 
 function isActive(path: string) {
   if (path === '/') return route.path === '/'

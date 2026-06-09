@@ -51,6 +51,11 @@
     "error_pw_mismatch": "Passwords don't match",
     "error_generic": "Something went wrong"
   },
+  "pwa": {
+    "offline": "No internet connection",
+    "update_available": "New version available",
+    "update_now": "Update"
+  },
   "push": {
     "title": "Push Notifications",
     "enabled": "Notifications enabled",
@@ -221,7 +226,9 @@
     "label_notes": "Notes",
     "no_mic_title": "Microphone unavailable",
     "no_mic_hint": "Open via HTTPS to use voice, or type your request below.",
-    "badge_project": "Project"
+    "badge_project": "Project",
+    "recording_failed": "Recording failed",
+    "parse_failed": "Could not analyze input. Try again."
   },
   "task": {
     "new": "New Task",
@@ -243,6 +250,7 @@
     "reminders_empty": "No reminders set",
     "reminders_need_time": "Set a due time to add reminders",
     "add_reminder": "Add reminder",
+    "reminder_label": "{time} before",
     "save": "Save task",
     "priorities": {
       "low": "Low",
@@ -294,6 +302,9 @@
     "time": "Preferred time",
     "days": "Repeat days",
     "at_least_one_day": "Pick at least one day",
+    "preset_everyday": "Every day",
+    "preset_weekdays": "Weekdays",
+    "preset_weekends": "Weekends",
     "priority": "Priority",
     "reminders": "Reminders",
     "reminders_hint": "Push notification on active days at these times",

@@ -21,6 +21,10 @@ type VoiceState = 'idle' | 'recording' | 'processing' | 'reviewing' | 'saving' |
 const state       = ref<VoiceState>('idle')
 const transcript  = ref('')
 const draft       = ref<AIDraft | null>(null)
+// Snapshot of draft project names at parse time / last rename — lets us detect
+// when the user edits a project's name in the review UI so we can propagate
+// the rename to every task (etc.) that referenced the old name by string.
+const projectNameSnapshot = ref<string[]>([])
 const error       = ref('')
 const manualInput = ref('')
 const showManual  = ref(!speech.isSupported)
@@ -34,7 +38,7 @@ async function startRecording() {
     await processTranscript(transcript.value)
   }
   catch (e: any) {
-    error.value = e.message || 'Recording failed'
+    error.value = e.message || t('voice.recording_failed')
     state.value = 'idle'
   }
 }
@@ -67,12 +71,30 @@ async function processTranscript(text: string) {
     // Ensure arrays always exist
     draft.value!.people ??= []
     draft.value!.notes  ??= []
+    projectNameSnapshot.value = draft.value!.projects.map(p => p.name)
     state.value = 'reviewing'
   }
   catch {
-    error.value = 'Could not analyze input. Try again.'
+    error.value = t('voice.parse_failed')
     state.value = 'idle'
   }
+}
+
+// When a draft project is renamed in the review UI, propagate the rename to
+// every task (matched by the OLD name, case-insensitively) so saveAll() links
+// them to the right project instead of falling through to Inbox.
+function renameProject(idx: number) {
+  if (!draft.value) return
+  const dp = draft.value.projects[idx]
+  if (!dp) return
+  const oldName = projectNameSnapshot.value[idx]
+  const newName = dp.name.trim()
+  if (oldName && newName && oldName.toLowerCase() !== newName.toLowerCase()) {
+    for (const dt of draft.value.tasks) {
+      if (dt.projectName?.toLowerCase() === oldName.toLowerCase()) dt.projectName = newName
+    }
+  }
+  projectNameSnapshot.value[idx] = newName
 }
 
 function removeProject(idx: number) { draft.value?.projects.splice(idx, 1) }
@@ -174,6 +196,15 @@ function cancel() {
   reset()
   emit('cancel')
 }
+
+// All project names available to assign tasks to (draft + existing)
+const allProjectOptions = computed(() => {
+  const draftNames = (draft.value?.projects ?? []).map(p => p.name)
+  const storeNames = projectsStore.items
+    .filter(p => p.name.toLowerCase() !== 'inbox')
+    .map(p => p.name)
+  return [...new Set([...draftNames, ...storeNames])]
+})
 
 const hasDraft = computed(() => {
   if (!draft.value) return false
@@ -282,7 +313,7 @@ const hasDraft = computed(() => {
               <UiBadge variant="info">{{ t('voice.badge_project') }}</UiBadge>
               <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7" @click="removeProject(i)">✕</UiButton>
             </div>
-            <UiInput v-model="p.name" :placeholder="t('project.name')" />
+            <UiInput v-model="p.name" :placeholder="t('project.name')" @change="renameProject(i)" />
           </div>
         </div>
       </div>
@@ -292,9 +323,15 @@ const hasDraft = computed(() => {
         <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">{{ t('voice.label_tasks') }} ({{ draft.tasks.length }})</p>
         <div class="space-y-2">
           <div v-for="(dt, i) in draft.tasks" :key="i" class="rounded-xl border bg-card p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <UiBadge variant="secondary">{{ dt.projectName }}</UiBadge>
-              <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7" @click="removeTask(i)">✕</UiButton>
+            <div class="flex items-center justify-between gap-2">
+              <select
+                v-model="dt.projectName"
+                class="flex-1 h-8 rounded-lg border border-input bg-secondary px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              >
+                <option value="">{{ t('projects.inbox') }}</option>
+                <option v-for="opt in allProjectOptions" :key="opt" :value="opt">{{ opt }}</option>
+              </select>
+              <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7 flex-shrink-0" @click="removeTask(i)">✕</UiButton>
             </div>
             <UiInput v-model="dt.title" :placeholder="t('task.title_placeholder')" />
             <div class="flex gap-2">
@@ -315,7 +352,7 @@ const hasDraft = computed(() => {
         <div class="space-y-2">
           <div v-for="(r, i) in draft.routines" :key="i" class="rounded-xl border bg-card p-3 space-y-2">
             <div class="flex items-center justify-between">
-              <UiBadge variant="success">{{ r.repeatDays.join(', ') }}{{ r.preferredTime ? ` · ${r.preferredTime}` : '' }}</UiBadge>
+              <UiBadge variant="success">{{ r.repeatDays.join(', ') }}{{ r.preferredTime ? ` · ${t(`routine.times.${r.preferredTime}`)}` : '' }}</UiBadge>
               <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7" @click="removeRoutine(i)">✕</UiButton>
             </div>
             <UiInput v-model="r.title" :placeholder="t('routine.title_placeholder')" />

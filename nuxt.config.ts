@@ -58,6 +58,9 @@ export default defineNuxtConfig({
   },
 
   nitro: {
+    experimental: {
+      websocket: true,
+    },
     storage: {
       passkeys: { driver: 'fs', base: './.data/passkeys' },
     },

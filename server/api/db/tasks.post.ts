@@ -17,11 +17,13 @@ export default defineEventHandler(async (event) => {
         : undefined,
       updatedAt: now,
     }).where(and(eq(tasks.id, id), eq(tasks.userId, userId))).run()
+    broadcastSync(userId, 'tasks')
     return { ok: true }
   }
 
   if (body._action === 'delete') {
     db.delete(tasks).where(and(eq(tasks.id, body.id), eq(tasks.userId, userId))).run()
+    broadcastSync(userId, 'tasks')
     return { ok: true }
   }
 
@@ -42,5 +44,6 @@ export default defineEventHandler(async (event) => {
     updatedAt:   now,
   }
   db.insert(tasks).values(row).run()
+  broadcastSync(userId, 'tasks')
   return { ...row, labels: body.labels ?? [], notifyTimes: body.notifyTimes ?? [] }
 })

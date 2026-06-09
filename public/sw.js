@@ -5,6 +5,9 @@ const PRECACHE = __WB_MANIFEST || []
 const CACHE = 'daylik-v1'
 
 // ── Install: precache app shell ───────────────────────────────────────────────
+// Do NOT call skipWaiting() here — we let the new SW stay in "waiting" state
+// so the client can detect it, show an update prompt, and only activate when
+// the user confirms (via the SKIP_WAITING message below).
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) => {
@@ -12,7 +15,6 @@ self.addEventListener('install', (event) => {
       return cache.addAll(urls).catch(() => {})
     })
   )
-  self.skipWaiting()
 })
 
 // ── Activate: clear old caches ────────────────────────────────────────────────

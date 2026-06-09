@@ -14,7 +14,7 @@ const routinesStore = useRoutinesStore()
 const contactsStore = useContactsStore()
 const libraryStore  = useLibraryStore()
 
-const { clear: clearSession, session } = useUserSession()
+const { clear: clearSession, session, loggedIn } = useUserSession()
 const { isDark, toggleDark }  = useTheme()
 const { locale, setLocale, t } = useI18n()
 
@@ -23,6 +23,9 @@ const { navConfig, toggle: toggleNav } = useNavConfig()
 const push = reactive(usePushNotifications())
 
 const isDesktop = useIsDesktop()
+
+// Real-time cross-device sync
+useSync()
 
 // Accent color
 const currentAccent = ref<AccentColor>('blue')
@@ -41,10 +44,18 @@ function setAccent(id: AccentColor) {
 
 async function logout() {
   await clearSession()
+  // Pinia stores are singletons that persist across client-side navigation in SPA
+  // mode — without resetting them, the next user sees the previous user's cached
+  // data (or a blank page until a hard reload re-hydrates everything).
+  projectsStore.$reset()
+  tasksStore.$reset()
+  routinesStore.$reset()
+  contactsStore.$reset()
+  libraryStore.$reset()
   await navigateTo('/auth')
 }
 
-if (import.meta.client) {
+async function hydrateAll() {
   await Promise.all([
     projectsStore.hydrate().catch((e: unknown) => console.warn('projects hydration failed', e)),
     tasksStore.hydrate().catch((e: unknown) => console.warn('tasks hydration failed', e)),
@@ -53,10 +64,23 @@ if (import.meta.client) {
     libraryStore.hydrate().catch((e: unknown) => console.warn('library hydration failed', e)),
   ])
 }
+
+if (import.meta.client) {
+  await hydrateAll()
+}
+
+// Re-hydrate whenever the user logs in (handles: login after logout where
+// layout stays mounted, or any case where initial hydration had no session)
+watch(loggedIn, async (v) => {
+  if (!v || !import.meta.client) return
+  await hydrateAll()
+})
 </script>
 
 <template>
   <div class="bg-background" style="min-height: 100dvh;">
+    <!-- PWA offline / update banners -->
+    <PwaBanner />
     <!-- ── Desktop layout (≥900px): sidebar + main ── -->
     <template v-if="isDesktop">
       <div style="display: flex; height: 100dvh; overflow: hidden;">

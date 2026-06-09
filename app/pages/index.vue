@@ -79,6 +79,11 @@ function isOverdue(task: Task) {
   return new Date(task.dueDate + 'T00:00:00') < new Date(new Date().setHours(0, 0, 0, 0))
 }
 
+function timeLabel(time?: string) {
+  if (!time) return ''
+  return t(`routine.times.${time}` as any) || time
+}
+
 function markTaskDone(task: Task) {
   tasksStore.updateStatus(task.id, task.status === 'done' ? 'todo' : 'done')
 }
@@ -243,7 +248,7 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
                     :style="completedRoutineIds.has(r.id) ? 'text-decoration: line-through; color: var(--muted-foreground)' : ''"
                   >{{ r.title }}</div>
                   <div style="font-size: 12px; color: var(--muted-foreground); font-weight: 600; margin-top: 2px;">
-                    {{ r.category }}<template v-if="r.preferredTime"> · {{ r.preferredTime }}</template>
+                    {{ r.category }}<template v-if="r.preferredTime"> · {{ timeLabel(r.preferredTime) }}</template>
                   </div>
                 </div>
               </div>
@@ -371,7 +376,7 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
               :class="completedRoutineIds.has(r.id) ? 'line-through text-muted-foreground' : ''"
             >{{ r.title }}</div>
             <div class="text-xs text-muted-foreground font-semibold mt-0.5">
-              {{ r.category }}<span v-if="r.preferredTime"> · {{ r.preferredTime }}</span>
+              {{ r.category }}<span v-if="r.preferredTime"> · {{ timeLabel(r.preferredTime) }}</span>
             </div>
           </div>
         </div>

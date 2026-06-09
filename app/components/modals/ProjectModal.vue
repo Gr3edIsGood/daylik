@@ -30,17 +30,17 @@ watch(() => props.show, (v) => {
   }
 }, { immediate: true })
 
-function save() {
+async function save() {
   if (!form.name.trim()) return
   let saved: Project
   if (props.project && props.project.id !== 'inbox') {
-    store.update(props.project.id, {
+    await store.update(props.project.id, {
       name: form.name.trim(), description: form.description.trim() || undefined,
       color: form.color, icon: form.icon, status: form.status, type: form.type,
     })
     saved = store.byId(props.project.id)!
   } else {
-    saved = store.add({
+    saved = await store.add({
       name: form.name.trim(), description: form.description.trim() || undefined,
       color: form.color, icon: form.icon, status: form.status, type: form.type,
     })

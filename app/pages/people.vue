@@ -1,27 +1,28 @@
 <script setup lang="ts">
-import { Search, UserPlus, Phone, Mail, ChevronRight, MessageSquare, Check, X } from '@lucide/vue'
+import { Search, UserPlus, Phone, Mail, Check, Trash2 } from '@lucide/vue'
+
 import { useContactsStore } from '~/stores/contacts'
 import type { Contact, ContactRelationship } from '~/types'
 
 const contactsStore = useContactsStore()
-const { t } = useI18n()
+const { t }         = useI18n()
+const isDesktop     = useIsDesktop()
 
-const searchQuery = ref('')
-const showAddSheet  = ref(false)
+const searchQuery     = ref('')
+const showAddModal    = ref(false)
+const showDetailModal = ref(false)
 const selectedContact = ref<Contact | null>(null)
-const showDetailSheet = ref(false)
 
-// ── Filtered / grouped contacts ───────────────────────────────────────────────
+// ── Filtered contacts ──────────────────────────────────────────────────────────
 const filtered = computed(() => {
   const q = searchQuery.value.toLowerCase().trim()
   const list = contactsStore.sorted
   if (!q) return list
-  return list.filter(
-    (c) =>
-      c.name.toLowerCase().includes(q) ||
-      c.company?.toLowerCase().includes(q) ||
-      c.role?.toLowerCase().includes(q) ||
-      c.tags.some((t) => t.toLowerCase().includes(q)),
+  return list.filter(c =>
+    c.name.toLowerCase().includes(q) ||
+    c.company?.toLowerCase().includes(q) ||
+    c.role?.toLowerCase().includes(q) ||
+    c.tags.some(t => t.toLowerCase().includes(q)),
   )
 })
 
@@ -29,7 +30,7 @@ const needsReconnect = computed(() => contactsStore.needsReconnect)
 
 function daysSince(dateStr?: string) {
   if (!dateStr) return null
-  const d = Math.floor((Date.now() - new Date(dateStr).getTime()) / (1000 * 60 * 60 * 24))
+  const d = Math.floor((Date.now() - new Date(dateStr).getTime()) / 86_400_000)
   if (d === 0) return t('common.today')
   if (d === 1) return t('common.yesterday')
   if (d < 30)  return t('today.days_ago', { n: d })
@@ -37,39 +38,31 @@ function daysSince(dateStr?: string) {
   return t('people.years_ago', { n: Math.floor(d / 365) })
 }
 
-// ── Add form ──────────────────────────────────────────────────────────────────
+// ── Add form ───────────────────────────────────────────────────────────────────
 const form = reactive({
-  name:            '',
-  relationship:    'friend' as ContactRelationship,
-  company:         '',
-  role:            '',
-  email:           '',
-  phone:           '',
-  lastContactDate: '',
-  tags:            '',
+  name: '', relationship: 'friend' as ContactRelationship,
+  company: '', role: '', email: '', phone: '', lastContactDate: '', tags: '',
 })
-
 function resetForm() {
   Object.assign(form, { name: '', relationship: 'friend', company: '', role: '', email: '', phone: '', lastContactDate: '', tags: '' })
 }
-
 function saveContact() {
   if (!form.name.trim()) return
   contactsStore.add({
     name:            form.name.trim(),
     relationship:    form.relationship,
-    company:         form.company.trim() || undefined,
-    role:            form.role.trim() || undefined,
-    email:           form.email.trim() || undefined,
-    phone:           form.phone.trim() || undefined,
-    lastContactDate: form.lastContactDate || undefined,
-    tags:            form.tags.split(',').map((t) => t.trim()).filter(Boolean),
+    company:         form.company.trim()         || undefined,
+    role:            form.role.trim()            || undefined,
+    email:           form.email.trim()           || undefined,
+    phone:           form.phone.trim()           || undefined,
+    lastContactDate: form.lastContactDate        || undefined,
+    tags:            form.tags.split(',').map(t => t.trim()).filter(Boolean),
   })
   resetForm()
-  showAddSheet.value = false
+  showAddModal.value = false
 }
 
-// ── Note input ────────────────────────────────────────────────────────────────
+// ── Note input ─────────────────────────────────────────────────────────────────
 const noteInput = ref('')
 function addNote() {
   if (!selectedContact.value || !noteInput.value.trim()) return
@@ -77,209 +70,382 @@ function addNote() {
   noteInput.value = ''
 }
 
-function openContact(c: Contact) {
-  selectedContact.value = c
-  showDetailSheet.value = true
-}
+function openContact(c: Contact) { selectedContact.value = c; showDetailModal.value = true }
+
+const RELATIONSHIPS: ContactRelationship[] = ['friend', 'family', 'colleague', 'client', 'mentor', 'other']
 </script>
 
 <template>
-  <div class="pb-nav">
-    <!-- Header -->
-    <div class="sticky top-0 z-30 bg-background/90 backdrop-blur border-b border-border px-4 pt-safe pb-3">
-      <div class="flex items-center justify-between mb-3">
-        <h1 class="text-xl font-semibold">{{ t('people.title') }}</h1>
-        <UiButton size="icon-sm" variant="ghost" @click="showAddSheet = true">
-          <UserPlus :size="18" />
-        </UiButton>
+
+  <!-- ═══════════════════════════════════════════════════════
+       DESKTOP
+       ═══════════════════════════════════════════════════════ -->
+  <template v-if="isDesktop">
+    <div class="d-screen-wrap">
+
+      <!-- Header -->
+      <div class="d-screen-header">
+        <div class="d-screen-header-inner" style="max-width:1060px">
+          <div style="flex:1;min-width:0">
+            <div class="d-subtitle">{{ filtered.length }} {{ t('people.title').toLowerCase() }}</div>
+            <h1 class="d-title">{{ t('people.title') }}</h1>
+          </div>
+          <button class="d-btn-primary" @click="showAddModal = true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            {{ t('people.add_person') }}
+          </button>
+        </div>
       </div>
-      <div class="relative">
-        <Search :size="15" class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        <UiInput v-model="searchQuery" :placeholder="t('people.search')" class="pl-9 h-9" />
+
+      <!-- Body -->
+      <div class="d-screen-body">
+        <div style="max-width:1060px;margin:0 auto;width:100%">
+
+          <!-- Search -->
+          <div style="position:relative;margin-bottom:22px">
+            <svg style="position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--muted-foreground)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+            <input
+              v-model="searchQuery"
+              :placeholder="t('people.search')"
+              style="width:100%;height:42px;padding-left:42px;padding-right:16px;border-radius:13px;border:1px solid var(--input);background:var(--card);font-size:14px;outline:none;color:var(--foreground)"
+              class="focus-ring"
+            />
+          </div>
+
+          <!-- Reconnect section -->
+          <template v-if="!searchQuery && needsReconnect.length">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:13px">
+              <h3 class="d-sec-title">{{ t('people.reconnect') }}</h3>
+              <span class="d-count-pill">{{ needsReconnect.length }}</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;margin-bottom:28px">
+              <div
+                v-for="c in needsReconnect.slice(0,6)"
+                :key="c.id"
+                class="d-person-card d-person-card--warn"
+                @click="openContact(c)"
+              >
+                <UiAvatar :name="c.name" :color="c.color" size="md" />
+                <div style="flex:1;min-width:0">
+                  <div style="font-size:14.5px;font-weight:600;margin-bottom:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ c.name }}</div>
+                  <div style="font-size:12px;color:var(--amber-fg,#b45309);font-weight:500">{{ t('people.last') }} {{ daysSince(c.lastContactDate) ?? t('common.never') }}</div>
+                </div>
+                <button
+                  class="d-check-btn"
+                  @click.stop="contactsStore.markContacted(c.id)"
+                  :title="t('people.mark_contacted')"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                </button>
+              </div>
+            </div>
+          </template>
+
+          <!-- All / results section -->
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:13px">
+            <h3 class="d-sec-title">{{ searchQuery ? t('people.results') : t('people.all') }}</h3>
+            <span class="d-count-pill">{{ filtered.length }}</span>
+          </div>
+
+          <!-- Empty state -->
+          <div v-if="!filtered.length" style="text-align:center;padding:60px 0">
+            <p style="font-size:44px;margin-bottom:12px">👥</p>
+            <p style="font-weight:700;font-size:16px;margin-bottom:6px">{{ searchQuery ? t('people.no_matches') : t('people.no_contacts_yet') }}</p>
+            <button v-if="!searchQuery" class="d-btn-primary" style="margin:16px auto 0" @click="showAddModal = true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+              {{ t('people.add_someone') }}
+            </button>
+          </div>
+
+          <!-- People grid -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px">
+            <div
+              v-for="c in filtered"
+              :key="c.id"
+              class="d-person-card"
+              @click="openContact(c)"
+            >
+              <UiAvatar :name="c.name" :color="c.color" size="md" />
+              <div style="flex:1;min-width:0">
+                <div style="font-size:14.5px;font-weight:600;margin-bottom:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ c.name }}</div>
+                <div style="font-size:12px;color:var(--muted-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+                  {{ t(`people.relationships.${c.relationship}`, c.relationship) }}<span v-if="c.company"> · {{ c.company }}</span>
+                </div>
+              </div>
+              <div v-if="c.lastContactDate" style="font-size:11.5px;color:var(--muted-foreground);flex-shrink:0;text-align:right">
+                {{ daysSince(c.lastContactDate) }}
+              </div>
+            </div>
+          </div>
+
+        </div>
       </div>
     </div>
+  </template>
 
-    <div class="px-4 py-5 space-y-6">
+  <!-- ═══════════════════════════════════════════════════════
+       MOBILE
+       ═══════════════════════════════════════════════════════ -->
+  <template v-else>
+    <div class="pb-nav">
 
-      <!-- Reconnect section -->
-      <section v-if="!searchQuery && needsReconnect.length">
-        <h2 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">{{ t('people.reconnect') }}</h2>
-        <div class="space-y-2">
-          <div
-            v-for="c in needsReconnect.slice(0, 5)"
-            :key="c.id"
-            class="flex items-center gap-3 px-3 py-2.5 rounded-xl border bg-amber-50 border-amber-200 cursor-pointer"
-            @click="openContact(c)"
-          >
-            <UiAvatar :name="c.name" :color="c.color" size="sm" />
-            <div class="flex-1 min-w-0">
-              <p class="text-sm font-medium truncate">{{ c.name }}</p>
-              <p class="text-xs text-amber-600">{{ t('people.last') }} {{ daysSince(c.lastContactDate) ?? t('common.never') }}</p>
+      <!-- Sticky header -->
+      <div
+        class="sticky top-0 z-30 px-[18px]"
+        style="padding-top:calc(8px + env(safe-area-inset-top));padding-bottom:14px;
+               background:color-mix(in oklab,var(--background) 92%,transparent);
+               backdrop-filter:blur(12px)"
+      >
+        <div class="flex items-center gap-3 mb-3">
+          <div class="flex-1">
+            <div class="text-[12.5px] font-semibold text-primary tracking-[.02em] mb-0.5">
+              {{ filtered.length }} {{ t('people.title').toLowerCase() }}
             </div>
-            <UiButton size="sm" variant="outline" class="text-xs h-7 px-2 flex-shrink-0"
-              @click.stop="contactsStore.markContacted(c.id)">
-              <Check :size="12" />
-              {{ t('people.reached_out') }}
-            </UiButton>
+            <h1 class="text-[26px] font-extrabold tracking-tight leading-none" style="letter-spacing:-.02em">
+              {{ t('people.title') }}
+            </h1>
           </div>
+          <button class="w-9 h-9 rounded-[11px] grid place-items-center text-muted-foreground border border-border" @click="showAddModal = true">
+            <UserPlus :size="17" />
+          </button>
         </div>
-      </section>
+        <div class="relative">
+          <Search :size="15" class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <UiInput v-model="searchQuery" :placeholder="t('people.search')" class="pl-9 h-9" />
+        </div>
+      </div>
 
-      <!-- All people -->
-      <section>
-        <h2 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
+      <div class="px-[18px] pt-3">
+
+        <!-- Reconnect -->
+        <template v-if="!searchQuery && needsReconnect.length">
+          <UiSectionHeader :count="needsReconnect.length" class="mb-[11px]">
+            {{ t('people.reconnect') }}
+          </UiSectionHeader>
+          <div class="flex flex-col gap-[9px] mb-5">
+            <div
+              v-for="c in needsReconnect.slice(0,5)"
+              :key="c.id"
+              class="flex items-center gap-3 px-3 py-2.5 rounded-[16px] border cursor-pointer"
+              style="background:color-mix(in oklab,var(--warning,#f59e0b) 8%,var(--card));border-color:color-mix(in oklab,var(--warning,#f59e0b) 30%,transparent)"
+              @click="openContact(c)"
+            >
+              <UiAvatar :name="c.name" :color="c.color" size="sm" />
+              <div class="flex-1 min-w-0">
+                <p class="text-sm font-semibold truncate">{{ c.name }}</p>
+                <p class="text-xs font-medium" style="color:var(--warning,#b45309)">{{ t('people.last') }} {{ daysSince(c.lastContactDate) ?? t('common.never') }}</p>
+              </div>
+              <button
+                class="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-white transition-opacity hover:opacity-80"
+                style="background:var(--warning,#f59e0b)"
+                @click.stop="contactsStore.markContacted(c.id)"
+              >
+                <Check :size="13" />
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <!-- All people -->
+        <UiSectionHeader :count="filtered.length" class="mb-[11px]">
           {{ searchQuery ? t('people.results') : t('people.all') }}
-          <span class="ml-1 font-normal">({{ filtered.length }})</span>
-        </h2>
+        </UiSectionHeader>
 
-        <div v-if="!filtered.length" class="text-center py-10">
-          <p class="text-muted-foreground text-sm mb-3">
-            {{ searchQuery ? t('people.no_matches') : t('people.no_contacts_yet') }}
-          </p>
-          <UiButton size="sm" variant="outline" @click="showAddSheet = true">{{ t('people.add_someone') }}</UiButton>
+        <div v-if="!filtered.length" class="text-center py-12">
+          <p class="text-4xl mb-3">👥</p>
+          <p class="text-sm text-muted-foreground mb-4">{{ searchQuery ? t('people.no_matches') : t('people.no_contacts_yet') }}</p>
+          <UiButton v-if="!searchQuery" size="sm" variant="outline" @click="showAddModal = true">{{ t('people.add_someone') }}</UiButton>
         </div>
 
-        <div class="space-y-2">
+        <div class="flex flex-col gap-[9px]">
           <div
             v-for="c in filtered"
             :key="c.id"
-            class="flex items-center gap-3 px-3 py-2.5 rounded-xl border bg-card cursor-pointer active:bg-muted"
+            class="flex items-center gap-3 px-[14px] py-3 bg-card rounded-[16px] border border-border cursor-pointer active:bg-muted"
             @click="openContact(c)"
           >
             <UiAvatar :name="c.name" :color="c.color" size="md" />
             <div class="flex-1 min-w-0">
-              <p class="text-sm font-medium truncate">{{ c.name }}</p>
+              <p class="text-[14.5px] font-semibold truncate">{{ c.name }}</p>
               <p class="text-xs text-muted-foreground truncate">
-                <span>{{ t(`people.relationships.${c.relationship}`, c.relationship) }}</span>
-                <span v-if="c.company"> · {{ c.company }}</span>
+                {{ t(`people.relationships.${c.relationship}`, c.relationship) }}<span v-if="c.company"> · {{ c.company }}</span>
               </p>
             </div>
-            <div class="text-right flex-shrink-0">
-              <p v-if="c.lastContactDate" class="text-xs text-muted-foreground">
-                {{ daysSince(c.lastContactDate) }}
-              </p>
-              <ChevronRight :size="14" class="text-muted-foreground mt-0.5 ml-auto" />
+            <div v-if="c.lastContactDate" class="shrink-0 text-right">
+              <p class="text-xs text-muted-foreground">{{ daysSince(c.lastContactDate) }}</p>
             </div>
           </div>
         </div>
-      </section>
 
+        <div class="h-6" />
+      </div>
+    </div>
+  </template>
+
+  <!-- ═══ Add contact modal ════════════════════════════════════════════════════ -->
+  <UiModal :title="t('people.add_person')" :show="showAddModal" @close="showAddModal = false; resetForm()">
+    <div class="space-y-3">
+      <UiInput v-model="form.name" :placeholder="t('people.name')" class="h-11 text-base font-medium" />
+
+      <!-- Relationship chips -->
+      <div>
+        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('people.relationship') }}</label>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="rel in RELATIONSHIPS"
+            :key="rel"
+            class="inline-flex items-center h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+            :class="form.relationship === rel
+              ? 'bg-primary text-primary-foreground border-primary'
+              : 'bg-secondary text-secondary-foreground border-transparent hover:bg-muted'"
+            @click="form.relationship = rel"
+          >{{ t(`people.relationships.${rel}`) }}</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('people.company') }}</label>
+          <UiInput v-model="form.company" :placeholder="t('people.company')" />
+        </div>
+        <div>
+          <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('people.role') }}</label>
+          <UiInput v-model="form.role" :placeholder="t('people.role')" />
+        </div>
+      </div>
+      <div>
+        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('people.email') }}</label>
+        <UiInput v-model="form.email" type="email" placeholder="email@example.com" />
+      </div>
+      <div>
+        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('people.last_contact') }}</label>
+        <UiInput v-model="form.lastContactDate" type="date" />
+      </div>
+      <div>
+        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('people.tags') }}</label>
+        <UiInput v-model="form.tags" placeholder="work, vc, advisor" />
+      </div>
+    </div>
+    <template #footer>
+      <UiButton class="flex-1 h-10" :disabled="!form.name.trim()" @click="saveContact">
+        {{ t('people.add_person') }}
+      </UiButton>
+    </template>
+  </UiModal>
+
+  <!-- ═══ Contact detail modal ═════════════════════════════════════════════════ -->
+  <UiModal
+    v-if="selectedContact"
+    :title="selectedContact.name"
+    :show="showDetailModal"
+    @close="showDetailModal = false"
+  >
+    <div class="space-y-4">
+      <!-- Avatar + meta -->
+      <div class="flex items-center gap-4">
+        <UiAvatar :name="selectedContact.name" :color="selectedContact.color" size="lg" />
+        <div>
+          <p class="text-sm font-semibold">
+            {{ t(`people.relationships.${selectedContact.relationship}`) }}
+            <span v-if="selectedContact.company"> · {{ selectedContact.company }}</span>
+          </p>
+          <p v-if="selectedContact.role" class="text-xs text-muted-foreground">{{ selectedContact.role }}</p>
+        </div>
+      </div>
+
+      <!-- Contact links -->
+      <div class="flex flex-col gap-2">
+        <a v-if="selectedContact.email" :href="`mailto:${selectedContact.email}`"
+          class="inline-flex items-center gap-2 text-sm text-primary font-medium">
+          <Mail :size="14" /> {{ selectedContact.email }}
+        </a>
+        <a v-if="selectedContact.phone" :href="`tel:${selectedContact.phone}`"
+          class="inline-flex items-center gap-2 text-sm text-primary font-medium">
+          <Phone :size="14" /> {{ selectedContact.phone }}
+        </a>
+        <p v-if="selectedContact.lastContactDate" class="text-xs text-muted-foreground">
+          {{ t('people.last_contact_label') }} {{ daysSince(selectedContact.lastContactDate) }}
+        </p>
+      </div>
+
+      <!-- Notes -->
+      <div>
+        <label class="text-xs font-medium text-muted-foreground mb-2 block">
+          {{ t('people.notes') }} ({{ selectedContact.notes.length }})
+        </label>
+        <div class="flex gap-2 mb-3">
+          <UiInput v-model="noteInput" :placeholder="t('people.add_note')" class="flex-1 h-9" @keyup.enter="addNote" />
+          <UiButton size="sm" :disabled="!noteInput.trim()" @click="addNote">
+            <Check :size="14" />
+          </UiButton>
+        </div>
+        <div class="flex flex-col gap-2 max-h-48 overflow-y-auto">
+          <div
+            v-for="note in selectedContact.notes"
+            :key="note.id"
+            class="flex items-start gap-2 rounded-xl bg-secondary px-3 py-2.5"
+          >
+            <div class="flex-1 min-w-0">
+              <p class="text-sm leading-snug">{{ note.content }}</p>
+              <p class="text-xs text-muted-foreground mt-1">{{ new Date(note.createdAt).toLocaleDateString() }}</p>
+            </div>
+            <button class="shrink-0 text-muted-foreground hover:text-destructive transition-colors mt-0.5"
+              @click="contactsStore.removeNote(selectedContact!.id, note.id)">
+              <Trash2 :size="13" />
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <!-- Add contact sheet -->
-    <UiSheet :open="showAddSheet" @update:open="showAddSheet = $event">
-      <UiSheetContent side="bottom" class="max-h-[85vh] overflow-y-auto">
-        <UiSheetHeader>
-          <UiSheetTitle>{{ t('people.add_person') }}</UiSheetTitle>
-        </UiSheetHeader>
-        <div class="space-y-3 mt-4">
-          <div>
-            <label class="text-xs font-medium text-muted-foreground">{{ t('people.name') }}</label>
-            <UiInput v-model="form.name" :placeholder="t('people.full_name_placeholder')" class="mt-1" />
-          </div>
-          <div>
-            <label class="text-xs font-medium text-muted-foreground">{{ t('people.relationship') }}</label>
-            <select v-model="form.relationship" class="mt-1 flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-              <option value="friend">{{ t('people.relationships.friend') }}</option>
-              <option value="family">{{ t('people.relationships.family') }}</option>
-              <option value="colleague">{{ t('people.relationships.colleague') }}</option>
-              <option value="client">{{ t('people.relationships.client') }}</option>
-              <option value="mentor">{{ t('people.relationships.mentor') }}</option>
-              <option value="other">{{ t('people.relationships.other') }}</option>
-            </select>
-          </div>
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label class="text-xs font-medium text-muted-foreground">{{ t('people.company') }}</label>
-              <UiInput v-model="form.company" :placeholder="t('people.company')" class="mt-1" />
-            </div>
-            <div>
-              <label class="text-xs font-medium text-muted-foreground">{{ t('people.role') }}</label>
-              <UiInput v-model="form.role" :placeholder="t('people.role')" class="mt-1" />
-            </div>
-          </div>
-          <div>
-            <label class="text-xs font-medium text-muted-foreground">{{ t('people.email') }}</label>
-            <UiInput v-model="form.email" type="email" placeholder="email@example.com" class="mt-1" />
-          </div>
-          <div>
-            <label class="text-xs font-medium text-muted-foreground">{{ t('people.last_contact') }}</label>
-            <UiInput v-model="form.lastContactDate" type="date" class="mt-1" />
-          </div>
-          <div>
-            <label class="text-xs font-medium text-muted-foreground">{{ t('people.tags') }}</label>
-            <UiInput v-model="form.tags" placeholder="work, vc, advisor" class="mt-1" />
-          </div>
-        </div>
-        <UiSheetFooter class="mt-4 flex gap-2">
-          <UiButton variant="outline" class="flex-1" @click="showAddSheet = false; resetForm()">{{ t('common.cancel') }}</UiButton>
-          <UiButton class="flex-1" :disabled="!form.name.trim()" @click="saveContact">{{ t('common.add') }}</UiButton>
-        </UiSheetFooter>
-      </UiSheetContent>
-    </UiSheet>
+    <template #footer>
+      <UiButton
+        variant="ghost"
+        size="sm"
+        class="text-destructive hover:text-destructive hover:bg-destructive/10"
+        @click="contactsStore.remove(selectedContact.id); showDetailModal = false"
+      >{{ t('common.delete') }}</UiButton>
+      <UiButton class="flex-1 h-10" @click="contactsStore.markContacted(selectedContact.id); showDetailModal = false">
+        <Check :size="14" class="mr-1.5" />{{ t('people.mark_contacted') }}
+      </UiButton>
+    </template>
+  </UiModal>
 
-    <!-- Contact detail sheet -->
-    <UiSheet :open="showDetailSheet" @update:open="showDetailSheet = $event">
-      <UiSheetContent side="bottom" class="max-h-[85vh] overflow-y-auto">
-        <template v-if="selectedContact">
-          <UiSheetHeader>
-            <div class="flex items-center gap-3">
-              <UiAvatar :name="selectedContact.name" :color="selectedContact.color" size="lg" />
-              <div>
-                <UiSheetTitle>{{ selectedContact.name }}</UiSheetTitle>
-                <p class="text-sm text-muted-foreground">
-                  {{ selectedContact.relationship }}<span v-if="selectedContact.company"> · {{ selectedContact.company }}</span>
-                </p>
-              </div>
-            </div>
-          </UiSheetHeader>
-
-          <div class="space-y-5 mt-4">
-            <div class="space-y-2">
-              <a v-if="selectedContact.email" :href="`mailto:${selectedContact.email}`"
-                class="flex items-center gap-2 text-sm text-primary">
-                <Mail :size="14" /> {{ selectedContact.email }}
-              </a>
-              <a v-if="selectedContact.phone" :href="`tel:${selectedContact.phone}`"
-                class="flex items-center gap-2 text-sm text-primary">
-                <Phone :size="14" /> {{ selectedContact.phone }}
-              </a>
-              <p v-if="selectedContact.lastContactDate" class="text-sm text-muted-foreground">
-                {{ t('people.last_contact_label') }} {{ daysSince(selectedContact.lastContactDate) }}
-              </p>
-            </div>
-
-            <UiSeparator />
-
-            <div>
-              <div class="flex items-center gap-2 mb-2">
-                <MessageSquare :size="14" class="text-muted-foreground" />
-                <span class="text-sm font-medium">{{ t('people.notes') }} ({{ selectedContact.notes.length }})</span>
-              </div>
-              <div class="flex gap-2 mb-3">
-                <UiInput v-model="noteInput" :placeholder="t('people.add_note')" class="flex-1 h-9" @keyup.enter="addNote" />
-                <UiButton size="icon-sm" @click="addNote" :disabled="!noteInput.trim()">
-                  <Check :size="14" />
-                </UiButton>
-              </div>
-              <div class="space-y-2">
-                <div
-                  v-for="note in selectedContact.notes"
-                  :key="note.id"
-                  class="rounded-lg bg-muted px-3 py-2 text-sm"
-                >
-                  <p>{{ note.content }}</p>
-                  <p class="text-xs text-muted-foreground mt-1">{{ new Date(note.createdAt).toLocaleDateString() }}</p>
-                </div>
-              </div>
-            </div>
-
-            <UiButton variant="outline" class="w-full" @click="contactsStore.markContacted(selectedContact.id)">
-              <Check :size="14" /> {{ t('people.mark_contacted') }}
-            </UiButton>
-          </div>
-        </template>
-      </UiSheetContent>
-    </UiSheet>
-  </div>
 </template>
+
+<style scoped>
+.d-screen-wrap { display:flex;flex-direction:column;height:100%;overflow:hidden }
+.d-screen-header { padding:26px 38px 0;flex-shrink:0 }
+.d-screen-header-inner { margin:0 auto;width:100%;display:flex;align-items:flex-end;gap:16px }
+.d-subtitle { font-size:13px;font-weight:600;color:var(--primary);letter-spacing:.02em;margin-bottom:4px }
+.d-title { margin:0;font-size:30px;font-weight:800;letter-spacing:-.025em;line-height:1.05 }
+.d-screen-body { flex:1;min-height:0;overflow-y:auto;padding:22px 38px 44px }
+.d-btn-primary {
+  display:flex;align-items:center;gap:10px;padding:12px 18px;border-radius:13px;
+  background:var(--primary);color:var(--primary-foreground);
+  font-size:15px;font-weight:600;white-space:nowrap;flex-shrink:0;transition:opacity .15s
+}
+.d-btn-primary:hover { opacity:.88 }
+.d-sec-title { margin:0;font-size:14px;font-weight:700;letter-spacing:.02em;color:var(--foreground) }
+.d-count-pill {
+  font-size:12px;font-weight:700;color:var(--muted-foreground);
+  background:var(--secondary);border-radius:99px;padding:2px 9px;border:1px solid var(--border)
+}
+.d-person-card {
+  display:flex;align-items:center;gap:13px;padding:14px 16px;
+  background:var(--card);border:1px solid var(--border);
+  border-radius:var(--radius-card,20px);box-shadow:var(--shadow-card);
+  cursor:pointer;transition:border-color .15s
+}
+.d-person-card:hover { border-color:var(--input) }
+.d-person-card--warn {
+  background:color-mix(in oklab,var(--warning,#f59e0b) 8%,var(--card));
+  border-color:color-mix(in oklab,var(--warning,#f59e0b) 30%,transparent)
+}
+.d-check-btn {
+  width:30px;height:30px;border-radius:99px;display:grid;place-items:center;
+  color:white;background:var(--warning,#f59e0b);flex-shrink:0;transition:opacity .15s
+}
+.d-check-btn:hover { opacity:.8 }
+.focus-ring:focus { outline:2px solid var(--primary);outline-offset:1px }
+</style>
