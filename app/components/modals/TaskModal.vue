@@ -137,14 +137,14 @@ async function deleteTask() {
       </div>
 
       <!-- Date / Time -->
-      <div class="grid grid-cols-2 gap-2">
-        <div>
+      <div class="flex gap-2" style="gap:8px">
+        <div class="flex-1 overflow-hidden" style="min-width:0">
           <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('task.due_date') }}</label>
-          <UiInput v-model="form.dueDate" type="date" />
+          <UiInput v-model="form.dueDate" type="date" class="min-w-0" style="min-width:0;width:100%" />
         </div>
-        <div>
+        <div class="flex-1 overflow-hidden" style="min-width:0">
           <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('task.due_time') }}</label>
-          <UiInput v-model="form.dueTime" type="time" />
+          <UiInput v-model="form.dueTime" type="time" class="min-w-0" style="min-width:0;width:100%" />
         </div>
       </div>
 

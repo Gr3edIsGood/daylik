@@ -7,6 +7,7 @@ import { useContactsStore } from '~/stores/contacts'
 import { useLibraryStore }  from '~/stores/library'
 import { ACCENT_COLORS }    from '~/composables/useAccent'
 import type { AccentColor } from '~/composables/useAccent'
+import { UI_PRESETS, preloadPresetFonts } from '~/composables/useUiPreset'
 
 const projectsStore = useProjectsStore()
 const tasksStore    = useTasksStore()
@@ -26,6 +27,12 @@ const isDesktop = useIsDesktop()
 
 // Real-time cross-device sync
 useSync()
+
+// UI preset (shape + font + surface combined)
+const { currentPreset, setPreset } = useUiPreset()
+
+// Pre-load all preset fonts when settings panel opens so previews render
+watch(() => showSettings.value, (open) => { if (open) preloadPresetFonts() })
 
 // Accent color
 const currentAccent = ref<AccentColor>('blue')
@@ -91,9 +98,13 @@ watch(loggedIn, async (v) => {
       </div>
     </template>
 
-    <!-- ── Mobile layout (<900px): slot + bottom nav ── -->
+    <!-- ── Mobile layout (<900px): bounded scroll + fixed bottom nav ── -->
     <template v-else>
-      <slot />
+      <div style="height: 100dvh; overflow: hidden;">
+        <div style="height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch;">
+          <slot />
+        </div>
+      </div>
       <LayoutBottomNav />
     </template>
 
@@ -194,6 +205,50 @@ watch(loggedIn, async (v) => {
                 @click="setAccent(ac.id)"
               >
                 <span v-if="currentAccent === ac.id" class="text-white font-bold text-sm">✓</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- UI Preset -->
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
+              {{ t('settings.style') }}
+            </p>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                v-for="p in UI_PRESETS"
+                :key="p.id"
+                class="flex flex-col gap-2.5 p-3 rounded-xl border transition-all text-left"
+                :class="currentPreset === p.id
+                  ? 'bg-primary/10 border-primary'
+                  : 'bg-secondary border-transparent hover:border-border'"
+                @click="setPreset(p.id)"
+              >
+                <!-- Mini card: shows radius + shadow + font all at once -->
+                <div
+                  class="w-full h-11 flex items-center justify-center border"
+                  :class="currentPreset === p.id ? 'bg-primary/15 border-primary/30' : 'bg-card border-border'"
+                  :style="`
+                    border-radius: ${p.cardRadius};
+                    box-shadow: ${p.shadowCard};
+                    font-family: ${p.fontFamily};
+                  `"
+                >
+                  <span
+                    class="text-[19px] font-bold leading-none"
+                    :class="currentPreset === p.id ? 'text-primary' : 'text-foreground'"
+                  >Aa</span>
+                </div>
+                <!-- Name + meta -->
+                <div>
+                  <p
+                    class="text-[12px] font-semibold leading-none mb-1"
+                    :class="currentPreset === p.id ? 'text-primary' : 'text-foreground'"
+                  >{{ t(`settings.presets.${p.id}`) }}</p>
+                  <p class="text-[10px] text-muted-foreground leading-none">
+                    {{ p.fontFamily.split(',')[0].replace(/"/g, '') }} · {{ p.radius }}
+                  </p>
+                </div>
               </button>
             </div>
           </div>

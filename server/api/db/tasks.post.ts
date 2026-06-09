@@ -1,13 +1,62 @@
-import { db } from '../../db/index'
-import { tasks } from '../../db/schema'
-import { eq, and } from 'drizzle-orm'
+import { db }            from '../../db/index'
+import { tasks, projects, users, pushSubscriptions } from '../../db/schema'
+import { eq, and }       from 'drizzle-orm'
+import { getProjectPermission, getProjectUserIds } from '../../utils/permissions'
+
+// ── Push helper (inline — same pattern as notification-scheduler) ─────────────
+async function sendSharePush(
+  sub: { endpoint: string; p256dh: string; auth: string },
+  adderName: string, taskTitle: string, projectName: string,
+) {
+  try {
+    const { default: webpush } = await import('web-push')
+    webpush.setVapidDetails(
+      'mailto:noreply@daylik.app',
+      process.env.VAPID_PUBLIC_KEY!,
+      process.env.VAPID_PRIVATE_KEY!,
+    )
+    await webpush.sendNotification(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+      JSON.stringify({
+        title: projectName,
+        body:  `${adderName} added "${taskTitle}"`,
+        tag:   'shared-task',
+        url:   '/',
+      }),
+    )
+  } catch { /* ignore stale subs */ }
+}
 
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
   const body   = await readBody(event)
   const now    = new Date().toISOString()
 
+  // ── DELETE — task creator OR project owner ───────────────────────────────
+  if (body._action === 'delete') {
+    const task = db.select({ userId: tasks.userId, projectId: tasks.projectId })
+      .from(tasks).where(eq(tasks.id, body.id)).get()
+    if (!task) throw createError({ statusCode: 404 })
+    const perm = getProjectPermission(userId, task.projectId)
+    if (task.userId !== userId && perm !== 'owner') {
+      throw createError({ statusCode: 403, message: 'Only the task creator or project owner can delete it' })
+    }
+    db.delete(tasks).where(eq(tasks.id, body.id)).run()
+    for (const uid of getProjectUserIds(task.projectId)) broadcastSync(uid, 'tasks')
+    return { ok: true }
+  }
+
+  // ── UPDATE — task creator OR project owner ────────────────────────────────
   if (body._action === 'update') {
+    const task = db.select({ userId: tasks.userId, projectId: tasks.projectId })
+      .from(tasks).where(eq(tasks.id, body.id)).get()
+    if (!task) throw createError({ statusCode: 404 })
+
+    const perm = getProjectPermission(userId, task.projectId)
+    if (task.userId !== userId && perm !== 'owner') {
+      throw createError({ statusCode: 403, message: 'Only the task creator or project owner can edit it' })
+    }
+
     const { id, _action, ...data } = body
     db.update(tasks).set({
       ...data,
@@ -16,34 +65,55 @@ export default defineEventHandler(async (event) => {
         ? (data.notifyTimes?.length ? JSON.stringify(data.notifyTimes) : null)
         : undefined,
       updatedAt: now,
-    }).where(and(eq(tasks.id, id), eq(tasks.userId, userId))).run()
-    broadcastSync(userId, 'tasks')
+    }).where(eq(tasks.id, id)).run()
+
+    for (const uid of getProjectUserIds(task.projectId)) broadcastSync(uid, 'tasks')
     return { ok: true }
   }
 
-  if (body._action === 'delete') {
-    db.delete(tasks).where(and(eq(tasks.id, body.id), eq(tasks.userId, userId))).run()
-    broadcastSync(userId, 'tasks')
-    return { ok: true }
-  }
+  // ── ADD — need at least 'edit' permission ─────────────────────────────────
+  const inboxId      = `inbox-${userId}`
+  const targetProject = body.projectId ?? inboxId
 
-  const inboxId = `inbox-${userId}`
+  const perm = getProjectPermission(userId, targetProject)
+  if (!perm) throw createError({ statusCode: 403, message: 'No access to this project' })
+  if (perm === 'view') throw createError({ statusCode: 403, message: 'View-only access' })
+
   const row = {
     id:          crypto.randomUUID(),
     userId,
-    projectId:   body.projectId ?? inboxId,
+    projectId:   targetProject,
     title:       body.title,
     description: body.description ?? null,
-    status:      body.status ?? 'todo',
-    priority:    body.priority ?? 'medium',
-    dueDate:     body.dueDate ?? null,
-    dueTime:     body.dueTime ?? null,
+    status:      body.status      ?? 'todo',
+    priority:    body.priority    ?? 'medium',
+    dueDate:     body.dueDate     ?? null,
+    dueTime:     body.dueTime     ?? null,
     labels:      JSON.stringify(body.labels ?? []),
     notifyTimes: body.notifyTimes?.length ? JSON.stringify(body.notifyTimes) : null,
     createdAt:   now,
     updatedAt:   now,
   }
   db.insert(tasks).values(row).run()
-  broadcastSync(userId, 'tasks')
+
+  // Broadcast to all project members
+  for (const uid of getProjectUserIds(targetProject)) broadcastSync(uid, 'tasks')
+
+  // Push notification to project owner if a shared user added the task
+  if (perm !== 'owner' && process.env.VAPID_PUBLIC_KEY) {
+    const project = db.select({ userId: projects.userId, name: projects.name })
+      .from(projects).where(eq(projects.id, targetProject)).get()
+    if (project && project.userId !== userId) {
+      const adder = db.select({ username: users.username, displayName: users.displayName })
+        .from(users).where(eq(users.id, userId)).get()
+      const adderName = adder?.displayName || adder?.username || 'Someone'
+      const subs = db.select().from(pushSubscriptions)
+        .where(eq(pushSubscriptions.userId, project.userId)).all()
+      for (const sub of subs) {
+        sendSharePush(sub, adderName, row.title, project.name)
+      }
+    }
+  }
+
   return { ...row, labels: body.labels ?? [], notifyTimes: body.notifyTimes ?? [] }
 })

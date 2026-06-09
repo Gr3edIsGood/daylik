@@ -14,6 +14,11 @@ const isDesktop = useIsDesktop()
 const id      = computed(() => route.params.id as string)
 const project = computed(() => projectsStore.byId(id.value))
 
+// ── Sharing ───────────────────────────────────────────────────────────────────
+const isOwner     = computed(() => !project.value?.isShared)
+const canEdit     = computed(() => project.value?.sharePermission !== 'view')
+const showShare   = ref(false)
+
 const STATUSES: TaskStatus[] = ['backlog', 'todo', 'in_progress', 'blocked', 'done', 'skipped']
 const filter = ref<TaskStatus | 'all'>('all')
 
@@ -155,11 +160,24 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
             </div>
           </div>
 
-          <!-- Edit + export -->
+          <!-- Shared-by badge -->
+          <div v-if="project.isShared" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-secondary border border-border text-xs font-semibold text-muted-foreground flex-none">
+            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            {{ project.shareOwnerName }}
+            <span class="px-1.5 py-0.5 rounded-md text-[10px]"
+              :class="project.sharePermission === 'edit' ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-foreground'">
+              {{ t(`share.permission.${project.sharePermission}`) }}
+            </span>
+          </div>
+
+          <!-- Edit + export + share -->
           <button class="db-icon-btn" @click="exportProject" :title="t('projects.export_project')">
             <Download :size="17" />
           </button>
-          <button class="db-icon-btn" @click="showEditProject = true">
+          <button v-if="isOwner" class="db-icon-btn" :title="t('share.title')" @click="showShare = true">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
+          <button v-if="isOwner" class="db-icon-btn" @click="showEditProject = true">
             <MoreHorizontal :size="17" />
           </button>
         </div>
@@ -187,7 +205,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
             <span style="font-size: 13.5px; font-weight: 700; white-space: nowrap;">{{ STATUS_META[st].label }}</span>
             <span style="font-size: 12px; font-weight: 700; color: var(--muted-foreground);">{{ byStatus(st as TaskStatus).length }}</span>
             <div style="flex: 1;" />
-            <button class="db-col-add-btn" @click="openNewWithStatus(st as TaskStatus)">
+            <button v-if="canEdit" class="db-col-add-btn" @click="openNewWithStatus(st as TaskStatus)">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
             </button>
           </div>
@@ -233,8 +251,8 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
               </div>
             </div>
 
-            <!-- Add task in column -->
-            <button class="db-col-new-btn" @click="openNewWithStatus(st as TaskStatus)">
+            <!-- Add task in column (hidden for view-only shared projects) -->
+            <button v-if="canEdit" class="db-col-new-btn" @click="openNewWithStatus(st as TaskStatus)">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
               {{ t('today.add_task') }}
             </button>
@@ -252,10 +270,18 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
       @saved="showTaskModal = false; newTaskStatus.value = undefined"
     />
     <ModalsProjectModal
+      v-if="isOwner"
       :show="showEditProject"
       :project="project ?? null"
       @close="showEditProject = false"
       @saved="showEditProject = false"
+    />
+    <ModalsShareProjectModal
+      v-if="project && isOwner"
+      :show="showShare"
+      :project-id="id"
+      :project-name="project.name"
+      @close="showShare = false"
     />
   </template>
 
@@ -287,6 +313,15 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
             <Download :size="16" />
           </button>
           <button
+            v-if="isOwner"
+            class="w-9 h-9 rounded-[11px] grid place-items-center text-muted-foreground border border-border"
+            :title="t('share.title')"
+            @click="showShare = true"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
+          <button
+            v-if="isOwner"
             class="w-9 h-9 rounded-[11px] grid place-items-center text-muted-foreground border border-border"
             @click="showEditProject = true"
           >
@@ -343,7 +378,18 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           </button>
         </div>
 
+        <!-- Shared-by badge (mobile) -->
+        <div v-if="project.isShared" class="flex items-center gap-2 px-3 py-2 rounded-xl bg-secondary border border-border mb-3 text-xs text-muted-foreground font-medium">
+          <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          {{ t('share.shared_by') }} {{ project.shareOwnerName }}
+          <span class="ml-auto px-2 py-0.5 rounded-md text-[10px]"
+            :class="project.sharePermission === 'edit' ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-foreground'">
+            {{ t(`share.permission.${project.sharePermission}`) }}
+          </span>
+        </div>
+
         <button
+          v-if="canEdit"
           class="w-full flex items-center justify-center gap-2 py-3 rounded-[13px] mb-3 text-[14.5px] font-semibold transition-colors"
           style="background: var(--d-accent-soft); color: var(--primary)"
           @click="openNew()"
@@ -355,7 +401,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           <p class="text-4xl mb-3">{{ project.icon }}</p>
           <p class="font-bold mb-1">{{ t('projects.empty_projects') }}</p>
           <p class="text-sm text-muted-foreground mb-4">{{ t('projects.empty_hint_project') }}</p>
-          <UiButton @click="openNew()"><Plus :size="14" class="mr-1" />{{ t('today.add_task') }}</UiButton>
+          <UiButton v-if="canEdit" @click="openNew()"><Plus :size="14" class="mr-1" />{{ t('today.add_task') }}</UiButton>
         </div>
 
         <div class="flex flex-col gap-2 pb-4">
@@ -408,10 +454,18 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
         @saved="showTaskModal = false"
       />
       <ModalsProjectModal
+        v-if="isOwner"
         :show="showEditProject"
         :project="project ?? null"
         @close="showEditProject = false"
         @saved="showEditProject = false"
+      />
+      <ModalsShareProjectModal
+        v-if="project && isOwner"
+        :show="showShare"
+        :project-id="id"
+        :project-name="project.name"
+        @close="showShare = false"
       />
     </div>
   </template>

@@ -16,6 +16,28 @@ export interface Project {
   client?: string
   createdAt: string
   updatedAt: string
+  // Sharing metadata (set by server, absent on own projects)
+  isShared?:        boolean
+  sharePermission?: 'view' | 'edit' | null
+  shareOwnerName?:  string | null
+}
+
+export interface ProjectShare {
+  id:              string
+  permission:      'view' | 'edit'
+  status:          'pending' | 'accepted'
+  token:           string
+  createdAt:       string
+  sharedWithName:  string | null   // null for pending invites
+}
+
+export interface JoinInvite {
+  projectId:    string
+  projectName:  string
+  projectIcon:  string
+  projectColor: string
+  permission:   'view' | 'edit'
+  ownerName:    string
 }
 
 // ─── Tasks ───────────────────────────────────────────────────────────────────
@@ -36,6 +58,9 @@ export interface Task {
   notifyTimes?: number[]    // minutes before due time to send push, e.g. [30, 60]
   createdAt: string
   updatedAt: string
+  // Shared-project context (populated by server when task is in a shared project)
+  createdByMe?:       boolean
+  createdByUsername?: string  // display name of the creator (if not you)
 }
 
 // ─── Routines ────────────────────────────────────────────────────────────────

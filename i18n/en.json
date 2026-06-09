@@ -73,7 +73,14 @@
     "lang_en": "English",
     "lang_ru": "Русский",
     "logout": "Sign out",
-    "nav_tabs": "Navigation tabs"
+    "nav_tabs": "Navigation tabs",
+    "style": "Style",
+    "presets": {
+      "default": "Default",
+      "nova":    "Nova",
+      "sharp":   "Sharp",
+      "mono":    "Mono"
+    }
   },
   "today": {
     "greeting_morning": "Good morning",
@@ -320,5 +327,38 @@
       "evening": "Evening",
       "night": "Night"
     }
+  },
+  "share": {
+    "title": "Share Project",
+    "permission_label": "Permission",
+    "permission": {
+      "view": "View only",
+      "view_desc": "Can see tasks, cannot add or edit",
+      "edit": "Can edit",
+      "edit_desc": "Can add tasks and edit their own"
+    },
+    "invite_link": "Invite link",
+    "generate_link": "Generate invite link",
+    "copy": "Copy",
+    "copied": "Copied!",
+    "regenerate": "New link",
+    "members": "Members",
+    "revoke": "Revoke",
+    "no_members": "No one has joined yet",
+    "unknown_user": "Unknown user",
+    "shared_by": "Shared by"
+  },
+  "join": {
+    "invited_by": "invited you to",
+    "permission_desc": {
+      "view": "You can view all tasks in this project",
+      "edit": "You can add tasks and edit your own"
+    },
+    "accept": "Accept Invitation",
+    "sign_in": "Sign in to accept",
+    "login_required": "You need an account to accept this invite",
+    "success": "Joined! Redirecting…",
+    "invalid_title": "Invite not found",
+    "invalid_desc": "This invite link is invalid, already used, or has been revoked."
   }
 }

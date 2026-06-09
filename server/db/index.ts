@@ -137,6 +137,20 @@ sqlite.exec(`
   );
 `)
 
+// ─── Project shares table (added in v2) ──────────────────────────────────────
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS project_shares (
+    id                  TEXT PRIMARY KEY,
+    project_id          TEXT NOT NULL,
+    owner_user_id       TEXT NOT NULL,
+    shared_with_user_id TEXT,
+    permission          TEXT NOT NULL DEFAULT 'view',
+    token               TEXT NOT NULL UNIQUE,
+    status              TEXT NOT NULL DEFAULT 'pending',
+    created_at          TEXT NOT NULL
+  );
+`)
+
 // ─── Idempotent migrations (ADD COLUMN IF NOT EXISTS) ─────────────────────────
 const existingCols = (table: string) =>
   (sqlite.pragma(`table_info(${table})`) as Array<{ name: string }>).map(r => r.name)

@@ -119,6 +119,19 @@ export const pushSubscriptions = sqliteTable('push_subscriptions', {
   createdAt: text('created_at').notNull(),
 })
 
+// ─── Project shares ───────────────────────────────────────────────────────────
+
+export const projectShares = sqliteTable('project_shares', {
+  id:               text('id').primaryKey(),
+  projectId:        text('project_id').notNull(),
+  ownerUserId:      text('owner_user_id').notNull(),
+  sharedWithUserId: text('shared_with_user_id'),     // null until accepted
+  permission:       text('permission').notNull(),     // 'view' | 'edit'
+  token:            text('token').notNull().unique(),
+  status:           text('status').notNull().default('pending'), // 'pending' | 'accepted'
+  createdAt:        text('created_at').notNull(),
+})
+
 // ─── Library ──────────────────────────────────────────────────────────────────
 
 export const libraryItems = sqliteTable('library_items', {

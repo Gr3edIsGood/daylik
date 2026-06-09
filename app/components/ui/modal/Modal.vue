@@ -2,11 +2,40 @@
 const props = defineProps<{ title: string; show: boolean }>()
 const emit  = defineEmits<{ close: [] }>()
 
-// The redesign introduced a desktop "D-screen" look (centered cards, generous
-// radius/shadow) — bottom sheets that stretch full-width make sense on mobile
-// but look out of place on desktop, where the rest of the app now renders as
-// centered floating surfaces. Mirror the same `isDesktop` split UiSheet uses.
 const isDesktop = useIsDesktop()
+
+// Lock body scroll when modal is open — prevents iOS Safari from scrolling the
+// page underneath the modal when a keyboard opens (the "floating" effect).
+// We must lock BOTH html and body; just body is not enough on iOS Safari.
+let savedScrollY = 0
+watch(() => props.show, (open) => {
+  if (!import.meta.client) return
+  if (open) {
+    savedScrollY = window.scrollY
+    // Lock html so iOS rubber-band scroll has nothing to pull against
+    document.documentElement.style.overflow = 'hidden'
+    // Lock body with position:fixed — the canonical iOS Safari technique
+    document.body.style.position  = 'fixed'
+    document.body.style.top       = `-${savedScrollY}px`
+    document.body.style.width     = '100%'
+    document.body.style.overflowY = 'scroll'  // keep scrollbar width stable
+  } else {
+    document.documentElement.style.overflow = ''
+    document.body.style.position  = ''
+    document.body.style.top       = ''
+    document.body.style.width     = ''
+    document.body.style.overflowY = ''
+    window.scrollTo(0, savedScrollY)
+  }
+}, { flush: 'sync' })  // sync flush: apply lock before iOS can start scrolling
+onUnmounted(() => {
+  if (!import.meta.client) return
+  document.documentElement.style.overflow = ''
+  document.body.style.position  = ''
+  document.body.style.top       = ''
+  document.body.style.width     = ''
+  document.body.style.overflowY = ''
+})
 </script>
 
 <template>
@@ -36,7 +65,7 @@ const isDesktop = useIsDesktop()
             class="d-modal-card flex flex-col bg-card border border-border"
             :class="isDesktop
               ? 'w-full max-w-[480px] max-h-[88vh] rounded-[20px] shadow-[var(--shadow-pop)]'
-              : 'w-full max-h-[92vh] rounded-t-2xl border-b-0 shadow-xl'"
+              : 'w-full max-h-[92dvh] rounded-t-2xl border-b-0 shadow-xl'"
           >
             <div v-if="!isDesktop" class="flex justify-center pt-3 pb-1 flex-shrink-0">
               <div class="h-1 w-10 rounded-full bg-border" />
@@ -52,7 +81,7 @@ const isDesktop = useIsDesktop()
                 </svg>
               </button>
             </div>
-            <div class="flex-1 overflow-y-auto" :class="isDesktop ? 'px-5 pb-5' : 'px-4 pb-4'">
+            <div class="flex-1 overflow-y-auto" :class="isDesktop ? 'px-5 pb-5' : 'px-4 pb-4'" style="-webkit-overflow-scrolling: touch">
               <slot />
             </div>
             <div v-if="$slots.footer" class="flex-shrink-0 border-t border-border" :class="isDesktop ? 'px-5 py-4' : 'px-4 py-4'">

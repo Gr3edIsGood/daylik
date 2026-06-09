@@ -1,32 +1,47 @@
 /**
- * Manually registers the service worker.
- * @vite-pwa/nuxt generates sw.js but doesn't inject the registration
- * script in SPA mode with Nuxt 4 — we do it ourselves.
+ * Registers the service worker and wires update detection to usePwa().
+ *
+ * @vite-pwa/nuxt generates sw.js (injectManifest strategy) but skips its own
+ * registration plugin in Nuxt 4 SPA mode, so we handle it here.
+ *
+ * Flow:
+ *   1. SW registers (or reuses existing)
+ *   2. On `updatefound` → new SW installs in background
+ *   3. When new SW reaches `installed` + there's an existing controller
+ *      → call _swUpdateAvailable() → PwaBanner shows up
+ *   4. User clicks "Update" → banner calls update() → SKIP_WAITING + reload
  */
+import { _swUpdateAvailable } from '~/composables/usePwa'
+
 export default defineNuxtPlugin(() => {
   if (!('serviceWorker' in navigator)) return
 
-  // Register after page load so it doesn't compete with initial load
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js', { scope: '/' })
       .then((reg) => {
         console.log('[SW] registered, scope:', reg.scope)
 
-        // Check for updates every 60s
-        setInterval(() => reg.update(), 60_000)
+        // ── Case 1: SW was already waiting before this page load ──────────────
+        // Happens when the user navigated away before accepting the last update.
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          _swUpdateAvailable(reg)
+        }
 
-        // Notify user when new version is ready (auto-reload in background)
+        // ── Case 2: New SW found while page is open ───────────────────────────
         reg.addEventListener('updatefound', () => {
           const newSW = reg.installing
           if (!newSW) return
+
           newSW.addEventListener('statechange', () => {
             if (newSW.state === 'installed' && navigator.serviceWorker.controller) {
-              // New version available — reload to activate
-              newSW.postMessage({ type: 'SKIP_WAITING' })
-              window.location.reload()
+              // New version cached and waiting — show the update banner
+              _swUpdateAvailable(reg)
             }
           })
         })
+
+        // ── Periodic check: poll every 60 s so long-running sessions catch updates
+        setInterval(() => reg.update(), 60_000)
       })
       .catch((err) => console.warn('[SW] registration failed:', err))
   })

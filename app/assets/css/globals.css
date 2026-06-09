@@ -19,6 +19,14 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  /* Border-radius tokens — all scale with --ui-radius set by the style preset */
+  --radius-sm:  calc(var(--ui-radius) * 0.5);
+  --radius-md:  calc(var(--ui-radius) * 0.85);
+  --radius-lg:  var(--ui-radius);
+  --radius-xl:  calc(var(--ui-radius) * 1.35);
+  --radius-2xl: calc(var(--ui-radius) * 1.7);
+  --radius-3xl: calc(var(--ui-radius) * 2.5);
 }
 
 /* ── design accent themes (override --primary when data-accent is set) ──────── */
@@ -40,6 +48,9 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
 .dark[data-accent="neutral"], html[data-accent="neutral"].dark { --accent-hue: oklch(0.80 0.02 265); --accent-press: oklch(0.72 0.02 265); --accent-soft-val: oklch(0.32 0.008 265); }
 
 :root {
+  --ui-radius:        12px;   /* overridden at runtime by useUiPreset() */
+  --ui-font:          "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --btn-press-depth:  3px;   /* set to 0px for flat presets             */
   --radius: 0.75rem;
   --radius-card: 20px;
   --nav-height: 64px;
@@ -154,7 +165,7 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
   }
   body {
     @apply bg-background text-foreground;
-    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-family: var(--ui-font, "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif);
     -webkit-font-smoothing: antialiased;
     overflow-x: hidden;
   }
@@ -177,6 +188,24 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
   .scrollbar-none::-webkit-scrollbar { display: none; }
 }
 
+/* ── iOS Safari fixes (outside any @layer so they beat utilities) ─────────── */
+/* 1. Prevent auto-zoom on input focus — font-size must be ≥16px on iOS.      */
+/*    Placed outside @layer base so it wins over Tailwind's text-sm utility.  */
+@supports (-webkit-touch-callout: none) {
+  input, select, textarea { font-size: 16px !important; }
+
+  /* 2. Normalize date/time inputs — remove UA min-width so they respect       */
+  /*    flex-item constraints (avoids the "touching/no-gap" bug in modals).    */
+  input[type="date"],
+  input[type="time"] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-width: 0 !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+}
+
 @keyframes spin       { to { transform: rotate(360deg); } }
 @keyframes slide-up   { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes fade-in    { from { opacity: 0; } to { opacity: 1; } }
@@ -184,7 +213,62 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
 @keyframes sheet-up   { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes check-bounce { 0% { transform: scale(1); } 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
 @keyframes pulse-ring { 0% { transform: scale(.85); opacity: .7; } 70% { transform: scale(1.6); opacity: 0; } 100% { opacity: 0; } }
+/* ── Mechanical button press effect ─────────────────────────────────────── */
+
+/* Base transition — covers UiButton (.btn-press) and custom page buttons (.d-btn-primary) */
+.btn-press,
+.d-btn-primary {
+  transition:
+    box-shadow 70ms ease,
+    transform   70ms ease,
+    background-color 150ms ease,
+    color            150ms ease,
+    border-color     150ms ease,
+    opacity          150ms ease !important;
+}
+
+/* Drop on press */
+.btn-press:not(:disabled):active,
+.d-btn-primary:not(:disabled):active {
+  transform: translateY(var(--btn-press-depth, 0px));
+}
+
+/* Primary-colored shadow ledge (UiButton default variant + custom .d-btn-primary) */
+.btn-press[data-variant="default"]:not(:disabled),
+.d-btn-primary:not(:disabled) {
+  box-shadow: 0 var(--btn-press-depth, 0px) 0 0 var(--accent-press);
+}
+
+/* Destructive */
+.btn-press[data-variant="destructive"]:not(:disabled) {
+  box-shadow: 0 var(--btn-press-depth, 0px) 0 0 oklch(0.44 0.18 25);
+}
+
+/* Outline / secondary */
+.btn-press[data-variant="outline"]:not(:disabled),
+.btn-press[data-variant="secondary"]:not(:disabled) {
+  box-shadow: 0 var(--btn-press-depth, 0px) 0 0
+    color-mix(in oklch, var(--input) 65%, var(--foreground) 35%);
+}
+
+/* Remove ledge when pressed — translateY handles the drop */
+.btn-press[data-variant]:not(:disabled):active,
+.d-btn-primary:not(:disabled):active {
+  box-shadow: none;
+}
+
+/* Ghost & link: no physical feel */
+.btn-press[data-variant="ghost"]:not(:disabled),
+.btn-press[data-variant="link"]:not(:disabled) {
+  box-shadow: none !important;
+  transform:  none !important;
+}
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
+@media (prefers-reduced-motion: reduce) {
+  .btn-press, .d-btn-primary { transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease !important; }
+  .btn-press:active, .d-btn-primary:active { transform: none !important; }
+}
 
 /* ── Desktop overrides (≥900px) ─────────────────────────────────────────── */
 @media (min-width: 900px) {
