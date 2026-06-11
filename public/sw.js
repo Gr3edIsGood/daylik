@@ -4,10 +4,7 @@
 const PRECACHE = __WB_MANIFEST || []
 const CACHE = 'daylik-v1'
 
-// ── Install: precache app shell ───────────────────────────────────────────────
-// Do NOT call skipWaiting() here — we let the new SW stay in "waiting" state
-// so the client can detect it, show an update prompt, and only activate when
-// the user confirms (via the SKIP_WAITING message below).
+// ── Install: precache app shell + take over immediately ──────────────────────
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) => {
@@ -15,14 +12,21 @@ self.addEventListener('install', (event) => {
       return cache.addAll(urls).catch(() => {})
     })
   )
+  // Skip waiting so the new SW activates immediately without user interaction
+  self.skipWaiting()
 })
 
-// ── Activate: clear old caches ────────────────────────────────────────────────
+// ── Activate: clear old caches + claim clients + signal reload ────────────────
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
+      .then(() =>
+        // Tell all open tabs to reload so they pick up the fresh JS/CSS
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+          .then((clients) => clients.forEach((c) => c.postMessage({ type: 'SW_UPDATED' })))
+      )
   )
 })
 

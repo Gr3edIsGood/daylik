@@ -211,7 +211,7 @@ const RELATIONSHIPS: ContactRelationship[] = ['friend', 'family', 'colleague', '
         </div>
         <div class="relative">
           <Search :size="15" class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <UiInput v-model="searchQuery" :placeholder="t('people.search')" class="pl-9 h-9" />
+          <UiInput v-model="searchQuery" :placeholder="t('people.search')" class="pl-9 h-9 rounded-[13px] bg-card" />
         </div>
       </div>
 
@@ -224,10 +224,10 @@ const RELATIONSHIPS: ContactRelationship[] = ['friend', 'family', 'colleague', '
           </UiSectionHeader>
           <div class="flex flex-col gap-[9px] mb-5">
             <div
-              v-for="c in needsReconnect.slice(0,5)"
+              v-for="(c, i) in needsReconnect.slice(0,5)"
               :key="c.id"
-              class="flex items-center gap-3 px-3 py-2.5 rounded-[16px] border cursor-pointer"
-              style="background:color-mix(in oklab,var(--warning,#f59e0b) 8%,var(--card));border-color:color-mix(in oklab,var(--warning,#f59e0b) 30%,transparent)"
+              class="flex items-center gap-3 px-3 py-2.5 rounded-[20px] border cursor-pointer"
+              :style="`background:color-mix(in oklab,var(--warning,#f59e0b) 8%,var(--card));border-color:color-mix(in oklab,var(--warning,#f59e0b) 30%,transparent);box-shadow:var(--shadow-card);animation:pop-in .35s ${i*0.04}s both`"
               @click="openContact(c)"
             >
               <UiAvatar :name="c.name" :color="c.color" size="sm" />
@@ -259,9 +259,10 @@ const RELATIONSHIPS: ContactRelationship[] = ['friend', 'family', 'colleague', '
 
         <div class="flex flex-col gap-[9px]">
           <div
-            v-for="c in filtered"
+            v-for="(c, i) in filtered"
             :key="c.id"
-            class="flex items-center gap-3 px-[14px] py-3 bg-card rounded-[16px] border border-border cursor-pointer active:bg-muted"
+            class="flex items-center gap-3 px-[14px] py-3 bg-card rounded-[20px] border border-border cursor-pointer active:bg-muted"
+            :style="`box-shadow: var(--shadow-card); animation: pop-in .35s ${i * 0.04}s both`"
             @click="openContact(c)"
           >
             <UiAvatar :name="c.name" :color="c.color" size="md" />

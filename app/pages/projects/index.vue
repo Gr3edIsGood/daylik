@@ -15,6 +15,7 @@ const selectedProject = ref<Project | null>(null)
 const importError     = ref('')
 const importing       = ref(false)
 
+const tab    = ref<'project' | 'retainer'>('project')
 const filter = ref<'active' | 'paused' | 'completed' | 'all'>('active')
 
 const filterOptions = computed(() => [
@@ -73,14 +74,16 @@ const progress  = (id: string) => {
   return tot ? doneCount(id) / tot : 0
 }
 
+// Exclude inbox (ID starts with 'inbox-') then filter by current tab type
 const nonInbox = computed(() =>
-  projectsStore.items.filter(p => p.id !== 'inbox' && (p.type ?? 'project') === 'project'),
+  projectsStore.items.filter(p => !p.id.startsWith('inbox') && (p.type ?? 'project') === tab.value),
 )
 const displayedProjects = computed(() => {
   if (filter.value === 'all') return nonInbox.value
   return nonInbox.value.filter(p => p.status === filter.value)
 })
-const inboxProject = computed(() => projectsStore.items.find(p => p.id === 'inbox'))
+// Inbox ID is 'inbox-{userId}' — match by name
+const inboxProject = computed(() => projectsStore.items.find(p => p.name === 'Inbox' && p.id.startsWith('inbox')))
 </script>
 
 <template>
@@ -110,9 +113,15 @@ const inboxProject = computed(() => projectsStore.items.find(p => p.id === 'inbo
 
       <div class="d-screen-body">
         <div style="max-width: 1320px; margin: 0 auto; width: 100%;">
-          <!-- Filter segmented -->
-          <div style="max-width: 420px; margin-bottom: 20px;">
-            <div class="d-segmented">
+          <!-- Type + Status filters row -->
+          <div style="display: flex; align-items: center; gap: 16px; margin-bottom: 20px; flex-wrap: wrap;">
+            <!-- Type tab -->
+            <div class="d-segmented" style="max-width: 260px;">
+              <button class="d-segmented-btn" :class="tab === 'project' ? 'd-segmented-btn--active' : ''" @click="tab = 'project'">{{ t('projects.tab_projects') }}</button>
+              <button class="d-segmented-btn" :class="tab === 'retainer' ? 'd-segmented-btn--active' : ''" @click="tab = 'retainer'">{{ t('projects.tab_retainers') }}</button>
+            </div>
+            <!-- Status filter -->
+            <div class="d-segmented" style="max-width: 420px;">
               <button
                 v-for="opt in filterOptions" :key="opt.value"
                 class="d-segmented-btn" :class="filter === opt.value ? 'd-segmented-btn--active' : ''"
@@ -122,11 +131,26 @@ const inboxProject = computed(() => projectsStore.items.find(p => p.id === 'inbo
           </div>
           <p v-if="importError" style="color: var(--destructive); font-size: 13px; margin-bottom: 12px;">{{ importError }}</p>
 
+          <!-- Inbox card -->
+          <div
+            v-if="inboxProject"
+            class="d-proj-card"
+            style="display:flex;align-items:center;gap:13px;margin-bottom:16px;padding:16px 18px;cursor:pointer;"
+            @click="navigateTo(`/projects/${inboxProject!.id}`)"
+          >
+            <div style="width:48px;height:48px;border-radius:14px;display:grid;place-items:center;font-size:22px;flex:none;background:var(--secondary);border:1px solid var(--border)">📥</div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:17px;font-weight:700;">{{ t('projects.inbox') }}</div>
+              <div style="font-size:13px;color:var(--muted-foreground);margin-top:2px;">{{ openCount(inboxProject!.id) }} {{ t('projects.open') }}</div>
+            </div>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted-foreground);flex:none"><path d="M9 5l7 7-7 7"/></svg>
+          </div>
+
           <!-- Empty -->
           <div v-if="!displayedProjects.length" style="text-align: center; padding: 60px 0;">
             <p style="font-size: 48px; margin-bottom: 12px;">🗂️</p>
-            <p style="font-weight: 700; font-size: 16px; margin-bottom: 6px;">{{ t('projects.empty_projects') }}</p>
-            <p style="font-size: 14px; color: var(--muted-foreground); margin-bottom: 18px; max-width: 280px; margin-inline: auto;">{{ t('projects.empty_hint_project') }}</p>
+            <p style="font-weight: 700; font-size: 16px; margin-bottom: 6px;">{{ tab === 'retainer' ? t('projects.empty_retainers') : t('projects.empty_projects') }}</p>
+            <p style="font-size: 14px; color: var(--muted-foreground); margin-bottom: 18px; max-width: 280px; margin-inline: auto;">{{ tab === 'retainer' ? t('projects.empty_hint_retainer') : t('projects.empty_hint_project') }}</p>
             <button class="d-btn-primary" style="margin: 0 auto;" @click="openCreate">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
               {{ t('act.newProject') }}
@@ -135,9 +159,10 @@ const inboxProject = computed(() => projectsStore.items.find(p => p.id === 'inbo
 
           <!-- Card grid -->
           <div v-else style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
-            <button
+            <div
               v-for="p in displayedProjects" :key="p.id"
               class="d-proj-card"
+              style="cursor:pointer"
               @click="navigateTo(`/projects/${p.id}`)"
             >
               <div style="display: flex; align-items: center; gap: 13px; margin-bottom: 16px;">
@@ -154,6 +179,13 @@ const inboxProject = computed(() => projectsStore.items.find(p => p.id === 'inbo
                   </div>
                   <div style="font-size: 13px; color: var(--muted-foreground); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ p.description || '—' }}</div>
                 </div>
+                <button
+                  class="d-btn-surface"
+                  style="width:34px;height:34px;border-radius:10px;flex:none"
+                  @click.stop="openEdit(p, $event)"
+                >
+                  <MoreHorizontal :size="15" />
+                </button>
               </div>
               <div style="display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 8px;">
                 <span style="color: var(--muted-foreground);">
@@ -166,7 +198,7 @@ const inboxProject = computed(() => projectsStore.items.find(p => p.id === 'inbo
                 <div style="height: 100%; border-radius: 99px; transition: width .6s cubic-bezier(.2,.8,.2,1);"
                   :style="{ width: Math.round(progress(p.id) * 100) + '%', background: p.color }" />
               </div>
-            </button>
+            </div>
           </div>
         </div>
       </div>
@@ -210,6 +242,22 @@ const inboxProject = computed(() => projectsStore.items.find(p => p.id === 'inbo
             </UiButton>
           </div>
         </div>
+        <!-- Type tab -->
+        <div class="flex gap-1 p-1 rounded-[13px] bg-secondary border border-border mb-2">
+          <button
+            class="flex-1 px-2 py-[7px] rounded-[9px] text-[12.5px] font-semibold transition-all"
+            :class="tab === 'project' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'"
+            :style="tab === 'project' ? 'box-shadow: var(--shadow-card)' : ''"
+            @click="tab = 'project'"
+          >{{ t('projects.tab_projects') }}</button>
+          <button
+            class="flex-1 px-2 py-[7px] rounded-[9px] text-[12.5px] font-semibold transition-all"
+            :class="tab === 'retainer' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'"
+            :style="tab === 'retainer' ? 'box-shadow: var(--shadow-card)' : ''"
+            @click="tab = 'retainer'"
+          >{{ t('projects.tab_retainers') }}</button>
+        </div>
+        <!-- Status filter -->
         <div class="flex gap-1 p-1 rounded-[13px] bg-secondary border border-border">
           <button
             v-for="opt in filterOptions" :key="opt.value"
@@ -227,21 +275,21 @@ const inboxProject = computed(() => projectsStore.items.find(p => p.id === 'inbo
           v-if="inboxProject"
           class="flex items-center gap-3 px-3 py-[11px] rounded-[15px] border border-border bg-card mb-3 cursor-pointer"
           style="box-shadow: var(--shadow-card)"
-          @click="navigateTo('/projects/inbox')"
+          @click="navigateTo(`/projects/${inboxProject!.id}`)"
         >
           <div class="w-[46px] h-[46px] rounded-[14px] flex items-center justify-center text-xl flex-none bg-secondary border border-border">📥</div>
           <div class="flex-1 min-w-0">
             <p class="font-bold text-[16.5px]">{{ t('projects.inbox') }}</p>
-            <p class="text-[12.5px] text-muted-foreground">{{ openCount('inbox') }} {{ t('projects.open') }}</p>
+            <p class="text-[12.5px] text-muted-foreground">{{ openCount(inboxProject!.id) }} {{ t('projects.open') }}</p>
           </div>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-muted-foreground"><path d="M9 5l7 7-7 7"/></svg>
         </div>
 
         <div v-if="!displayedProjects.length" class="text-center py-14 animate-[fade-in_.4s_both]">
           <p class="text-5xl mb-3">🗂️</p>
-          <p class="font-bold text-base mb-1">{{ t('projects.empty_projects') }}</p>
-          <p class="text-sm text-muted-foreground mb-5 max-w-[260px] mx-auto leading-relaxed">{{ t('projects.empty_hint_project') }}</p>
-          <UiButton @click="openCreate"><Plus :size="16" class="mr-1" />{{ t('projects.create_project') }}</UiButton>
+          <p class="font-bold text-base mb-1">{{ tab === 'retainer' ? t('projects.empty_retainers') : t('projects.empty_projects') }}</p>
+          <p class="text-sm text-muted-foreground mb-5 max-w-[260px] mx-auto leading-relaxed">{{ tab === 'retainer' ? t('projects.empty_hint_retainer') : t('projects.empty_hint_project') }}</p>
+          <UiButton @click="openCreate"><Plus :size="16" class="mr-1" />{{ tab === 'retainer' ? t('projects.create_retainer') : t('projects.create_project') }}</UiButton>
         </div>
 
         <div class="flex flex-col gap-[11px]">

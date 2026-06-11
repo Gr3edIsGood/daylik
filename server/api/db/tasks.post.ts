@@ -91,6 +91,7 @@ export default defineEventHandler(async (event) => {
     dueTime:     body.dueTime     ?? null,
     labels:      JSON.stringify(body.labels ?? []),
     notifyTimes: body.notifyTimes?.length ? JSON.stringify(body.notifyTimes) : null,
+    recurrence:  body.recurrence ?? null,
     createdAt:   now,
     updatedAt:   now,
   }

@@ -40,7 +40,7 @@ export const useProjectsStore = defineStore('projects', {
     },
 
     async remove(id: string) {
-      if (id === 'inbox') return
+      if (id.startsWith('inbox')) return
       await $fetch('/api/db/projects', { method: 'POST', body: { _action: 'delete', id } })
       this.items = this.items.filter((p) => p.id !== id)
     },

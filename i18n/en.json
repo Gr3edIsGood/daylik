@@ -271,6 +271,14 @@
       "blocked": "Blocked",
       "done": "Done",
       "skipped": "Skipped"
+    },
+    "repeats": "Repeats",
+    "recurrence": {
+      "none": "None",
+      "daily": "Daily",
+      "weekly": "Weekly",
+      "monthly": "Monthly",
+      "yearly": "Yearly"
     }
   },
   "project": {

@@ -124,9 +124,16 @@ const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-
 
     <template #footer>
       <div class="flex gap-2">
+        <UiButton
+          v-if="project && !project.id.startsWith('inbox')"
+          variant="ghost"
+          size="sm"
+          class="text-destructive hover:text-destructive hover:bg-destructive/10"
+          @click="store.remove(project!.id); emit('close')"
+        >{{ t('common.delete') }}</UiButton>
         <UiButton variant="ghost" size="sm" @click="emit('close')">{{ t('common.cancel') }}</UiButton>
         <UiButton size="sm" class="flex-1" :disabled="!form.name.trim()" @click="save">
-          {{ project && project.id !== 'inbox' ? t('project.save') : t('project.create') }}
+          {{ project && !project.id.startsWith('inbox') ? t('project.save') : t('project.create') }}
         </UiButton>
       </div>
     </template>

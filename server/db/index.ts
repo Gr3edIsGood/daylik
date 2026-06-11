@@ -164,4 +164,7 @@ if (!existingCols('tasks').includes('notify_times')) {
 if (!existingCols('routines').includes('notify_times')) {
   sqlite.exec(`ALTER TABLE routines ADD COLUMN notify_times TEXT`)
 }
+if (!existingCols('tasks').includes('recurrence')) {
+  sqlite.exec(`ALTER TABLE tasks ADD COLUMN recurrence TEXT`)
+}
 

@@ -16,11 +16,15 @@ function minsLabel(m: number): string {
   return `${m / 60} hr`
 }
 
+const RECURRENCE_OPTIONS = ['daily', 'weekly', 'monthly', 'yearly'] as const
+type RecurrenceValue = typeof RECURRENCE_OPTIONS[number]
+
 const form = reactive({
   title: '', description: '',
   projectId: '', status: 'todo' as TaskStatus, priority: 'medium' as TaskPriority,
   dueDate: '', dueTime: '', labels: '',
   notifyTimes: [] as number[],
+  recurrence: null as RecurrenceValue | null,
 })
 
 const showNotifyAdd = ref(false)
@@ -35,6 +39,7 @@ watch(() => props.show, (v) => {
       dueDate: props.task.dueDate || '', dueTime: props.task.dueTime || '',
       labels: props.task.labels.join(', '),
       notifyTimes: [...(props.task.notifyTimes ?? [])],
+      recurrence: (props.task.recurrence ?? null) as RecurrenceValue | null,
     })
   } else {
     Object.assign(form, {
@@ -43,6 +48,7 @@ watch(() => props.show, (v) => {
       status: props.defaultStatus ?? 'todo', priority: 'medium',
       dueDate: '', dueTime: '', labels: '',
       notifyTimes: [],
+      recurrence: null,
     })
   }
 }, { immediate: true })
@@ -85,7 +91,7 @@ async function save() {
       title: form.title.trim(), description: form.description.trim() || undefined,
       projectId: form.projectId, status: form.status, priority: form.priority,
       dueDate: form.dueDate || undefined, dueTime: form.dueTime || undefined, labels,
-      notifyTimes: form.notifyTimes,
+      notifyTimes: form.notifyTimes, recurrence: form.recurrence,
     })
     saved = tasksStore.byId(props.task.id)!
   } else {
@@ -94,7 +100,7 @@ async function save() {
       projectId: form.projectId || projectsStore.inboxId || '',
       status: form.status, priority: form.priority,
       dueDate: form.dueDate || undefined, dueTime: form.dueTime || undefined, labels,
-      notifyTimes: form.notifyTimes,
+      notifyTimes: form.notifyTimes, recurrence: form.recurrence,
     })
   }
   emit('saved', saved)
@@ -145,6 +151,32 @@ async function deleteTask() {
         <div class="flex-1 overflow-hidden" style="min-width:0">
           <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('task.due_time') }}</label>
           <UiInput v-model="form.dueTime" type="time" class="min-w-0" style="min-width:0;width:100%" />
+        </div>
+      </div>
+
+      <!-- Recurrence -->
+      <div>
+        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('task.repeats') }}</label>
+        <div class="flex gap-1.5 flex-wrap">
+          <button
+            class="inline-flex items-center h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+            :class="form.recurrence === null
+              ? 'bg-primary text-primary-foreground border-primary'
+              : 'bg-secondary border-transparent text-secondary-foreground hover:bg-muted'"
+            @click="form.recurrence = null"
+          >{{ t('task.recurrence.none') }}</button>
+          <button
+            v-for="r in RECURRENCE_OPTIONS"
+            :key="r"
+            class="inline-flex items-center gap-1 h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+            :class="form.recurrence === r
+              ? 'bg-primary text-primary-foreground border-primary'
+              : 'bg-secondary border-transparent text-secondary-foreground hover:bg-muted'"
+            @click="form.recurrence = r"
+          >
+            <svg v-if="form.recurrence === r" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="shrink-0"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            {{ t(`task.recurrence.${r}`) }}
+          </button>
         </div>
       </div>
 

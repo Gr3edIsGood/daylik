@@ -1,6 +1,17 @@
 import { defineStore } from 'pinia'
 import type { Task, TaskStatus } from '~/types'
 
+function nextRecurrenceDate(dueDate: string | undefined, recurrence: string): string {
+  const d = dueDate ? new Date(dueDate) : new Date()
+  switch (recurrence) {
+    case 'daily':   d.setDate(d.getDate() + 1); break
+    case 'weekly':  d.setDate(d.getDate() + 7); break
+    case 'monthly': d.setMonth(d.getMonth() + 1); break
+    case 'yearly':  d.setFullYear(d.getFullYear() + 1); break
+  }
+  return d.toISOString().split('T')[0]
+}
+
 export const useTasksStore = defineStore('tasks', {
   state: () => ({
     items:  [] as Task[],
@@ -51,6 +62,25 @@ export const useTasksStore = defineStore('tasks', {
 
     async updateStatus(id: string, status: TaskStatus) {
       await this.update(id, { status })
+      // If marking done and task has recurrence → spawn next occurrence
+      if (status === 'done') {
+        const task = this.items.find(t => t.id === id)
+        if (task?.recurrence) {
+          const next = nextRecurrenceDate(task.dueDate, task.recurrence)
+          await this.add({
+            projectId:  task.projectId,
+            title:      task.title,
+            description: task.description,
+            status:     'todo',
+            priority:   task.priority,
+            dueDate:    next,
+            dueTime:    task.dueTime,
+            labels:     task.labels,
+            notifyTimes: task.notifyTimes,
+            recurrence: task.recurrence,
+          })
+        }
+      }
     },
 
     async remove(id: string) {

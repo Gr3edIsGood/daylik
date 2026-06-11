@@ -56,6 +56,7 @@ export interface Task {
   dueTime?: string
   labels: string[]
   notifyTimes?: number[]    // minutes before due time to send push, e.g. [30, 60]
+  recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   createdAt: string
   updatedAt: string
   // Shared-project context (populated by server when task is in a shared project)

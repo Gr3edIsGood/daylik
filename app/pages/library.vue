@@ -51,20 +51,31 @@ function openEdit(item: LibraryItem) {
   showModal.value = true
 }
 
-function saveItem() {
+const saving   = ref(false)
+const saveError = ref('')
+
+async function saveItem() {
   if (!form.content.trim()) return
+  saving.value   = true
+  saveError.value = ''
   const data = {
     type:     form.type,
     title:    form.title.trim()  || undefined,
     content:  form.content.trim(),
     source:   form.source.trim() || undefined,
-    tags:     form.tags.split(',').map(t => t.trim()).filter(Boolean),
+    tags:     form.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
     favorite: form.favorite,
   }
-  if (editingItem.value) libraryStore.update(editingItem.value.id, data)
-  else libraryStore.add(data)
-  resetForm()
-  showModal.value = false
+  try {
+    if (editingItem.value) await libraryStore.update(editingItem.value.id, data)
+    else await libraryStore.add(data)
+    resetForm()
+    showModal.value = false
+  } catch (e: any) {
+    saveError.value = e?.data?.message || e?.message || t('common.try_again')
+  } finally {
+    saving.value = false
+  }
 }
 
 function formatDate(str: string) {
@@ -209,7 +220,7 @@ function typeLabel(type: LibraryItemType | 'all') {
         <!-- Search -->
         <div class="relative mb-3">
           <Search :size="15" class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <UiInput v-model="searchQuery" :placeholder="t('library.search')" class="pl-9 h-9" />
+          <UiInput v-model="searchQuery" :placeholder="t('library.search')" class="pl-9 h-9 rounded-[13px] bg-card" />
         </div>
         <!-- Type filter pills -->
         <div class="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
@@ -239,9 +250,10 @@ function typeLabel(type: LibraryItemType | 'all') {
         <!-- Items list -->
         <div class="flex flex-col gap-[9px]">
           <div
-            v-for="item in items"
+            v-for="(item, i) in items"
             :key="item.id"
-            class="bg-card rounded-[16px] border border-border p-4 cursor-pointer active:bg-muted"
+            class="bg-card rounded-[20px] border border-border p-4 cursor-pointer active:bg-muted"
+            :style="`box-shadow: var(--shadow-card); animation: pop-in .35s ${i * 0.04}s both`"
             @click="openEdit(item)"
           >
             <div class="flex items-center gap-2 mb-2">
@@ -332,15 +344,18 @@ function typeLabel(type: LibraryItemType | 'all') {
     </div>
 
     <template #footer>
+      <p v-if="saveError" class="text-xs text-destructive mb-2">{{ saveError }}</p>
       <div class="flex items-center gap-2">
         <UiButton
           v-if="editingItem"
           variant="ghost"
           size="sm"
           class="text-destructive hover:text-destructive hover:bg-destructive/10"
+          :disabled="saving"
           @click="libraryStore.remove(editingItem.id); showModal = false; resetForm()"
         >{{ t('common.delete') }}</UiButton>
-        <UiButton class="flex-1 h-10" :disabled="!form.content.trim()" @click="saveItem">
+        <UiButton class="flex-1 h-10" :disabled="saving || !form.content.trim()" @click="saveItem">
+          <span v-if="saving" class="spinner w-4 h-4 mr-1" />
           {{ editingItem ? t('library.save_changes') : t('common.add') }}
         </UiButton>
       </div>

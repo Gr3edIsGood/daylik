@@ -42,6 +42,7 @@ export const tasks = sqliteTable('tasks', {
   dueTime:     text('due_time'),
   labels:      text('labels').notNull().default('[]'),
   notifyTimes: text('notify_times'),  // JSON number[] — minutes before due time, e.g. [30, 60]
+  recurrence:  text('recurrence'),    // 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   createdAt:   text('created_at').notNull(),
   updatedAt:   text('updated_at').notNull(),
 })

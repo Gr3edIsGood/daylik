@@ -5,6 +5,23 @@ import { eq, and }               from 'drizzle-orm'
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
 
+  // ── Ensure inbox exists (auto-seed if missing) ───────────────────────────
+  const inboxId = `inbox-${userId}`
+  const hasInbox = db.select({ id: projects.id }).from(projects)
+    .where(and(eq(projects.id, inboxId), eq(projects.userId, userId)))
+    .get()
+  if (!hasInbox) {
+    const now = new Date().toISOString()
+    db.insert(projects).values({
+      id: inboxId, userId,
+      name: 'Inbox', description: 'Uncategorized tasks',
+      color: '#64748B', icon: '📥',
+      status: 'active', type: 'project',
+      retainerRate: null, billingCycle: null, client: null,
+      createdAt: now, updatedAt: now,
+    }).run()
+  }
+
   // ── Own projects ──────────────────────────────────────────────────────────
   const own = db.select().from(projects).where(eq(projects.userId, userId)).all()
 

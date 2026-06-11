@@ -245,6 +245,11 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
                   {{ dueDateLabel(task) }}<template v-if="task.dueTime"> · {{ task.dueTime }}</template>
                 </span>
                 <div style="flex: 1;" />
+                <!-- recurrence indicator -->
+                <svg v-if="task.recurrence" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--muted-foreground)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" :title="task.recurrence">
+                  <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+                  <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                </svg>
                 <svg v-if="task.priority === 'high'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--pr-high)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M4 21V4M4 4h11l-1.5 4L15 12H4"/>
                 </svg>
@@ -439,6 +444,10 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
                 </span>
               </div>
             </div>
+            <svg v-if="task.recurrence" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--muted-foreground)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="flex-none opacity-70">
+              <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+            </svg>
             <svg v-if="task.priority === 'high'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--pr-high)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="flex-none">
               <path d="M4 21V4M4 4h11l-1.5 4L15 12H4"/>
             </svg>
