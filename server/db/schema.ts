@@ -117,6 +117,9 @@ export const pushSubscriptions = sqliteTable('push_subscriptions', {
   auth:      text('auth').notNull(),
   // How many minutes before task due time to notify (null = no task notifications)
   taskNotifyMinsBefore: integer('task_notify_mins_before'),
+  // IANA timezone of the subscribing device (e.g. 'Europe/Moscow');
+  // null → scheduler falls back to server time
+  tz:        text('tz'),
   createdAt: text('created_at').notNull(),
 })
 

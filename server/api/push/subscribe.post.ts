@@ -8,6 +8,7 @@ export default defineEventHandler(async (event) => {
   const body = await readBody<{
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } }
     taskNotifyMinsBefore?: number | null
+    tz?: string | null
   }>(event)
 
   if (!body?.subscription?.endpoint) {
@@ -22,7 +23,11 @@ export default defineEventHandler(async (event) => {
 
   if (existing) {
     db.update(pushSubscriptions)
-      .set({ taskNotifyMinsBefore: body.taskNotifyMinsBefore ?? existing.taskNotifyMinsBefore })
+      .set({
+        taskNotifyMinsBefore: body.taskNotifyMinsBefore ?? existing.taskNotifyMinsBefore,
+        // Keep tz fresh — the device may have moved timezones since subscribing
+        tz: body.tz ?? existing.tz,
+      })
       .where(eq(pushSubscriptions.id, existing.id))
       .run()
   }
@@ -34,6 +39,7 @@ export default defineEventHandler(async (event) => {
       p256dh:               body.subscription.keys.p256dh,
       auth:                 body.subscription.keys.auth,
       taskNotifyMinsBefore: body.taskNotifyMinsBefore ?? 30,
+      tz:                   body.tz ?? null,
       createdAt:            now,
     }).run()
   }

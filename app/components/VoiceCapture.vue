@@ -35,6 +35,13 @@ async function startRecording() {
   state.value = 'recording'
   try {
     transcript.value = await speech.startRecording()
+    // Nothing was said (stop without speech, or Android auto-ended on silence)
+    // — don't burn an AI call on an empty transcript.
+    if (!transcript.value.trim()) {
+      error.value = t('voice.nothing_recognized')
+      state.value = 'idle'
+      return
+    }
     await processTranscript(transcript.value)
   }
   catch (e: any) {
@@ -105,7 +112,7 @@ function removeNote(idx: number)    { draft.value?.notes.splice(idx, 1) }
 
 async function saveAll() {
   if (!draft.value) return
-  speech.stopRecording()  // release mic if still active (e.g. mediarecorder strategy)
+  speech.stopRecording()  // release mic if still active
   state.value = 'saving'
   const projectIdMap: Record<string, string> = {}
 
@@ -236,9 +243,9 @@ const hasDraft = computed(() => {
             ? 'bg-muted text-muted-foreground cursor-not-allowed'
             : 'bg-primary text-white hover:bg-primary/90 active:scale-95'"
           :disabled="state === 'processing'"
-          @click="state === 'idle' ? startRecording() : (state === 'recording' && speech.strategy === 'mediarecorder') ? stopRecording() : undefined"
+          @click="state === 'idle' ? startRecording() : state === 'recording' ? stopRecording() : undefined"
         >
-          <svg v-if="state === 'recording' && speech.strategy === 'mediarecorder'" xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="currentColor">
+          <svg v-if="state === 'recording'" xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="currentColor">
             <rect x="6" y="6" width="12" height="12" rx="2"/>
           </svg>
           <svg v-else xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -253,7 +260,7 @@ const hasDraft = computed(() => {
           <p v-if="state === 'idle'" class="text-base font-medium">{{ t('voice.tap_to_speak') }}</p>
           <template v-else-if="state === 'recording'">
             <p class="text-base font-medium text-destructive">{{ t('voice.listening') }}</p>
-            <p v-if="speech.strategy === 'mediarecorder'" class="text-sm text-muted-foreground">{{ t('voice.tap_to_stop') }}</p>
+            <p class="text-sm text-muted-foreground">{{ t('voice.tap_to_stop') }}</p>
           </template>
           <div v-else-if="state === 'processing'" class="flex items-center gap-2 text-muted-foreground">
             <div class="spinner" /> {{ t('voice.analyzing') }}

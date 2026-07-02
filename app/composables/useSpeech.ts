@@ -3,10 +3,10 @@
  *   - HTTPS  → browser Web Speech API (instant, no server round-trip)
  *   - HTTP   → MediaRecorder → /api/transcribe (Groq Whisper)
  *
- * Public API is identical for both strategies:
+ * Both strategies are press-to-start / press-to-stop:
  *   const { isSupported, startRecording, stopRecording } = useSpeech()
  *   const promise = startRecording()   // start mic
- *   stopRecording()                    // stop (only needed for MediaRecorder strategy)
+ *   stopRecording()                    // stop, resolves the promise above
  *   const transcript = await promise
  */
 
@@ -44,6 +44,8 @@ function mimeToExt(mime: string): string {
 
 // ── Web Speech strategy ───────────────────────────────────────────────────────
 
+let _recognition: any = null
+
 function webSpeechRecord(lang: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const SR = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
@@ -51,9 +53,26 @@ function webSpeechRecord(lang: string): Promise<string> {
     rec.lang = lang
     rec.interimResults = false
     rec.maxAlternatives = 1
-    rec.continuous = false
-    rec.onresult = (e: any) => resolve(e.results[0][0].transcript)
-    rec.onerror  = (e: any) => reject(new Error(e.error))
+    // continuous + manual stop() so recording only ends on the user's second button press,
+    // not after the browser's built-in silence timeout.
+    rec.continuous = true
+
+    let finalTranscript = ''
+    rec.onresult = (e: any) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalTranscript += e.results[i][0].transcript + ' '
+      }
+    }
+    rec.onerror = (e: any) => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return
+      reject(new Error(e.error))
+    }
+    rec.onend = () => {
+      _recognition = null
+      resolve(finalTranscript.trim())
+    }
+
+    _recognition = rec
     rec.start()
   })
 }
@@ -110,26 +129,41 @@ function mediaRecorderRecord(): Promise<string> {
 
 // ── Public composable ─────────────────────────────────────────────────────────
 
+// Web Speech can exist but be non-functional (Android without Google speech
+// services, Samsung Internet, some WebViews) — start() then errors with
+// 'network' / 'service-not-allowed'. Once seen, use MediaRecorder for the
+// rest of the session instead of failing every attempt.
+let _webSpeechBroken = false
+const WEBSPEECH_FALLBACK_ERRORS = ['network', 'service-not-allowed', 'language-not-supported']
+
 export function useSpeech() {
   const { locale } = useI18n()
 
   const useWebSpeech = import.meta.client && isSecureContext() && hasSpeechRecognition()
   const isSupported  = import.meta.client && (useWebSpeech || hasMediaRecorder())
 
-  // Web Speech auto-stops on silence; MediaRecorder needs an explicit stopRecording() call.
-  // voice.vue shows the "tap to stop" hint only when strategy === 'mediarecorder'.
   const strategy = useWebSpeech ? 'webspeech' : 'mediarecorder'
 
   const langMap: Record<string, string> = { en: 'en-US', ru: 'ru-RU' }
 
-  function startRecording(): Promise<string> {
-    if (useWebSpeech) {
-      return webSpeechRecord(langMap[locale.value] ?? 'en-US')
+  async function startRecording(): Promise<string> {
+    if (useWebSpeech && !_webSpeechBroken) {
+      try {
+        return await webSpeechRecord(langMap[locale.value] ?? 'en-US')
+      }
+      catch (e: any) {
+        if (hasMediaRecorder() && WEBSPEECH_FALLBACK_ERRORS.includes(e?.message)) {
+          _webSpeechBroken = true
+          return mediaRecorderRecord()
+        }
+        throw e
+      }
     }
     return mediaRecorderRecord()
   }
 
   function stopRecording() {
+    if (_recognition) _recognition.stop()
     if (_recorder?.state === 'recording') _recorder.stop()
   }
 

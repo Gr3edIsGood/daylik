@@ -24,7 +24,13 @@ async function sendSharePush(
         url:   '/',
       }),
     )
-  } catch { /* ignore stale subs */ }
+  } catch (err: any) {
+    const code = err?.statusCode
+    if (code === 404 || code === 410) {
+      // Endpoint permanently gone — remove so it doesn't fail silently forever
+      db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, sub.endpoint)).run()
+    }
+  }
 }
 
 export default defineEventHandler(async (event) => {
