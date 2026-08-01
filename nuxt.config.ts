@@ -45,6 +45,11 @@ export default defineNuxtConfig({
 
   runtimeConfig: {
     session: {
+      // Without maxAge h3 sets no `expires` on the cookie, making it a *browser
+      // session* cookie. A standalone PWA counts as a fresh browser session every
+      // time the OS evicts it from memory → login lost roughly daily. 30 days,
+      // slid forward on activity by server/middleware/session-refresh.ts.
+      maxAge: 60 * 60 * 24 * 30,
       // The app is served over plain HTTP (no TLS termination proxy).
       // h3 defaults secure:true in NODE_ENV=production which causes the browser
       // to silently drop the cookie over HTTP → every request gets a brand-new
@@ -60,9 +65,6 @@ export default defineNuxtConfig({
   nitro: {
     experimental: {
       websocket: true,
-    },
-    storage: {
-      passkeys: { driver: 'fs', base: './.data/passkeys' },
     },
     routeRules: {
       // Service worker must never be cached — Cloudflare or any CDN

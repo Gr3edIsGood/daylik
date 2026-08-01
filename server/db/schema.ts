@@ -150,3 +150,28 @@ export const libraryItems = sqliteTable('library_items', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
+
+// ─── Passkeys (WebAuthn) ──────────────────────────────────────────────────────
+
+export const webauthnCredentials = sqliteTable('webauthn_credentials', {
+  // Base64URL credential id as issued by the authenticator
+  id:         text('id').primaryKey(),
+  userId:     text('user_id').notNull(),
+  publicKey:  text('public_key').notNull(),   // base64url COSE key
+  counter:    integer('counter').notNull().default(0),
+  backedUp:   integer('backed_up', { mode: 'boolean' }).notNull().default(false),
+  transports: text('transports').notNull().default('[]'),  // JSON string[]
+  aaguid:     text('aaguid'),
+  name:       text('name').notNull().default('Passkey'),   // user-facing device label
+  createdAt:  text('created_at').notNull(),
+  lastUsedAt: text('last_used_at'),
+})
+
+// Short-lived registration/authentication challenges. Kept in SQLite rather than
+// Nitro's in-memory storage so a server restart mid-ceremony fails cleanly and a
+// multi-process deployment cannot lose the challenge it is about to verify.
+export const webauthnChallenges = sqliteTable('webauthn_challenges', {
+  attemptId: text('attempt_id').primaryKey(),
+  challenge: text('challenge').notNull(),
+  expiresAt: integer('expires_at').notNull(),   // epoch ms
+})

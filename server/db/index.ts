@@ -151,6 +151,31 @@ sqlite.exec(`
   );
 `)
 
+// ─── Passkey tables (added in v3) ────────────────────────────────────────────
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    public_key   TEXT NOT NULL,
+    counter      INTEGER NOT NULL DEFAULT 0,
+    backed_up    INTEGER NOT NULL DEFAULT 0,
+    transports   TEXT NOT NULL DEFAULT '[]',
+    aaguid       TEXT,
+    name         TEXT NOT NULL DEFAULT 'Passkey',
+    created_at   TEXT NOT NULL,
+    last_used_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_webauthn_credentials_user
+    ON webauthn_credentials(user_id);
+
+  CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    attempt_id TEXT PRIMARY KEY,
+    challenge  TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+`)
+
 // ─── Idempotent migrations (ADD COLUMN IF NOT EXISTS) ─────────────────────────
 const existingCols = (table: string) =>
   (sqlite.pragma(`table_info(${table})`) as Array<{ name: string }>).map(r => r.name)
