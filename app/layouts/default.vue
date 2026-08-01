@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, LogOut, Users, BookOpen } from '@lucide/vue'
+import { Bell, BellOff, LogOut, Users, BookOpen, Fingerprint, Trash2 } from '@lucide/vue'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
 import { useRoutinesStore } from '~/stores/routines'
@@ -22,6 +22,7 @@ const { locale, setLocale, t } = useI18n()
 const { showSettings, showVoice, showNewTask } = useAppState()
 const { navConfig, toggle: toggleNav } = useNavConfig()
 const push = reactive(usePushNotifications())
+const passkeys = reactive(usePasskeys())
 
 const isDesktop = useIsDesktop()
 
@@ -33,6 +34,15 @@ const { currentPreset, setPreset } = useUiPreset()
 
 // Pre-load all preset fonts when settings panel opens so previews render
 watch(() => showSettings.value, (open) => { if (open) preloadPresetFonts() })
+
+// Passkeys are only visible inside the sheet — fetch when it opens rather than
+// on layout mount, so logged-out visitors never hit the endpoint.
+watch(() => showSettings.value, (open) => { if (open && loggedIn.value) passkeys.refresh() })
+
+const localeMap: Record<string, string> = { en: 'en-US', ru: 'ru-RU' }
+function formatPasskeyDate(str: string) {
+  return new Date(str).toLocaleDateString(localeMap[locale.value] ?? 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
 
 // Accent color
 const currentAccent = ref<AccentColor>('blue')
@@ -309,6 +319,63 @@ watch(loggedIn, async (v) => {
               <div class="rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">
                 {{ t('push.not_supported') }}
               </div>
+            </template>
+          </div>
+
+          <!-- Passkeys -->
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
+              {{ t('settings.passkeys') }}
+            </p>
+            <div
+              v-if="!passkeys.isSupported"
+              class="rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground"
+            >
+              {{ passkeys.isSecureContext ? t('settings.passkey_unsupported') : t('settings.passkey_insecure') }}
+            </div>
+            <template v-else>
+              <div v-if="passkeys.items.length" class="space-y-2">
+                <div
+                  v-for="pk in passkeys.items"
+                  :key="pk.id"
+                  class="flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary"
+                >
+                  <div class="flex-1 min-w-0">
+                    <p class="flex items-center gap-2 text-sm font-semibold">
+                      <span class="truncate">{{ pk.name }}</span>
+                      <span
+                        v-if="pk.backedUp"
+                        class="flex-none px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[10px] font-bold uppercase tracking-wider"
+                      >{{ t('settings.passkey_synced') }}</span>
+                    </p>
+                    <p class="text-xs text-muted-foreground truncate">
+                      {{ t('settings.passkey_added', { date: formatPasskeyDate(pk.createdAt) }) }} ·
+                      {{ pk.lastUsedAt
+                        ? t('settings.passkey_last_used', { date: formatPasskeyDate(pk.lastUsedAt) })
+                        : t('settings.passkey_never_used') }}
+                    </p>
+                  </div>
+                  <button
+                    class="flex-none text-muted-foreground hover:text-destructive transition-colors"
+                    :aria-label="t('settings.passkey_remove')"
+                    :title="t('settings.passkey_remove')"
+                    @click="passkeys.remove(pk.id)"
+                  >
+                    <Trash2 :size="16" />
+                  </button>
+                </div>
+              </div>
+              <p v-else class="text-sm text-muted-foreground">{{ t('settings.passkey_none') }}</p>
+              <button
+                class="mt-2 w-full flex items-center justify-center gap-2 h-11 rounded-xl border border-border bg-card text-sm font-semibold text-foreground transition-colors"
+                :disabled="passkeys.isLoading"
+                @click="passkeys.add()"
+              >
+                <div v-if="passkeys.isLoading" class="spinner w-4 h-4" />
+                <Fingerprint v-else :size="16" />
+                {{ passkeys.isLoading ? t('settings.passkey_adding') : t('settings.passkey_add') }}
+              </button>
+              <p v-if="passkeys.errorMsg" class="text-xs text-destructive mt-1.5 break-all">{{ passkeys.errorMsg }}</p>
             </template>
           </div>
 

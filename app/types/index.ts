@@ -201,6 +201,16 @@ export interface ChatMessage {
   createdAt: string
 }
 
+// ─── Passkeys ────────────────────────────────────────────────────────────────
+
+export interface Passkey {
+  id:          string
+  name:        string
+  backedUp:    boolean
+  createdAt:   string
+  lastUsedAt?: string
+}
+
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 export const PROJECT_COLORS = [
