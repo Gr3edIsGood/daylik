@@ -61,6 +61,13 @@ function setAccent(id: AccentColor) {
 
 async function logout() {
   await clearSession()
+  // Sign-out is only reachable from inside the settings sheet, so it is always
+  // left open. useAppState's refs are module-level singletons that outlive the
+  // route change, so without this the next session mounts with a stale open
+  // overlay — and any watcher keyed on it never re-fires.
+  showSettings.value = false
+  showVoice.value    = false
+  showNewTask.value  = false
   // Pinia stores are singletons that persist across client-side navigation in SPA
   // mode — without resetting them, the next user sees the previous user's cached
   // data (or a blank page until a hard reload re-hydrates everything).
