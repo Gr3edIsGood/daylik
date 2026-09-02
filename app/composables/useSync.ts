@@ -14,6 +14,7 @@ import { useProjectsStore }  from '~/stores/projects'
 import { useRoutinesStore }  from '~/stores/routines'
 import { useContactsStore }  from '~/stores/contacts'
 import { useLibraryStore }   from '~/stores/library'
+import { useFinanceStore }   from '~/stores/finance'
 
 export function useSync() {
   if (!import.meta.client) return
@@ -25,6 +26,7 @@ export function useSync() {
   const routinesStore = useRoutinesStore()
   const contactsStore = useContactsStore()
   const libraryStore  = useLibraryStore()
+  const financeStore  = useFinanceStore()
 
   let ws: WebSocket | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -36,6 +38,7 @@ export function useSync() {
       case 'routines': return routinesStore
       case 'contacts': return contactsStore
       case 'library':  return libraryStore
+      case 'finance':  return financeStore
       default:         return null
     }
   }

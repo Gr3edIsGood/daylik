@@ -9,11 +9,15 @@ interface AIDraftTask { projectName: string; title: string; description?: string
 interface AIDraftRoutine { title: string; category: string; repeatDays: RepeatDay[]; preferredTime?: string; priority: TaskPriority; notifyTimes?: string[] }
 interface AIDraftPerson { name: string; relationship?: ContactRelationship; company?: string; notes?: string }
 interface AIDraftNote { type: 'note' | 'journal' | 'quote'; content: string; title?: string; source?: string }
-interface AIDraft { projects: AIDraftProject[]; tasks: AIDraftTask[]; routines: AIDraftRoutine[]; people: AIDraftPerson[]; notes: AIDraftNote[] }
+/** `amount` is MAJOR units exactly as spoken (450, 12.5) — the client converts to minor. */
+interface AIDraftExpense { kind: 'expense' | 'income'; amount: number; categoryName: string; date?: string; note?: string }
+interface AIDraft { projects: AIDraftProject[]; tasks: AIDraftTask[]; routines: AIDraftRoutine[]; people: AIDraftPerson[]; notes: AIDraftNote[]; expenses: AIDraftExpense[] }
 
 interface ParseContext {
   projects?: string[]
   people?: Array<{ name: string; relationship: string }>
+  /** Existing finance category labels, as the user reads them in the UI. */
+  categories?: string[]
 }
 
 // ── Fuzzy matching ──────────────────────────────────────────────────────────────
@@ -82,6 +86,23 @@ function translit(s: string): string {
   return s.toLowerCase().split('').map(c => map[c] ?? c).join('')
 }
 
+/**
+ * Snap each expense onto a real category name.
+ * Both the model and the mock parser can hand back the spoken form
+ * ("продукты", "зарплату"); the client links by exact label, so a noun that
+ * isn't normalized here silently lands as an uncategorized transaction.
+ */
+function resolveExpenseCategories(draft: AIDraft, categoryNames: string[]): AIDraft {
+  draft.expenses ??= []
+  if (!categoryNames.length) return draft
+  for (const expense of draft.expenses) {
+    if (!expense.categoryName) continue
+    const match = fuzzyFind(expense.categoryName, categoryNames)
+    if (match) expense.categoryName = match
+  }
+  return draft
+}
+
 // ── System prompt ────────────────────────────────────────────────────────────────
 
 const SYSTEM_PROMPT = `You are a smart personal productivity assistant. Your job is to listen to natural voice input (Russian or English, thinking out loud, incomplete sentences, mixed language) and convert it into structured productivity items using SEMANTIC UNDERSTANDING — not keyword matching.
@@ -94,7 +115,8 @@ Schema:
   "tasks":    [{ "projectName": string, "title": string, "description": string|null, "status": "todo"|"backlog"|"in_progress"|"blocked"|"done"|"skipped", "priority": "low"|"medium"|"high", "dueDate": "YYYY-MM-DD"|null, "dueTime": "HH:MM"|null, "labels": string[], "notifyMins": number[]|null }],
   "routines": [{ "title": string, "category": string, "repeatDays": ["mon","tue","wed","thu","fri","sat","sun"], "preferredTime": "morning"|"afternoon"|"evening"|"night"|null, "priority": "low"|"medium"|"high", "notifyTimes": string[]|null }],
   "people":   [{ "name": string, "relationship": "friend"|"family"|"colleague"|"client"|"mentor"|"other"|null, "company": string|null, "notes": string|null }],
-  "notes":    [{ "type": "note"|"journal"|"quote", "content": string, "title": string|null, "source": string|null }]
+  "notes":    [{ "type": "note"|"journal"|"quote", "content": string, "title": string|null, "source": string|null }],
+  "expenses": [{ "kind": "expense"|"income", "amount": number, "categoryName": string, "date": "YYYY-MM-DD"|null, "note": string|null }]
 }
 
 HOW TO INFER INTENT (use common sense):
@@ -123,6 +145,15 @@ NOTE — create when the user wants to record a thought, idea, quote, or journal
   Examples: "запиши идею", "заметка:", "цитата:", "хочу запомнить", "note:", "idea:"
   Types: note (general), journal (personal reflection), quote (attributed saying)
 
+EXPENSE / INCOME — create an "expenses" entry whenever the user states that money was spent or received.
+  Spent: "потратил 450 на продукты", "отдал 1200 за такси", "заплатил 3 тысячи за интернет", "spent 20 on coffee", "paid 15 for parking" → kind "expense"
+  Received: "получил зарплату 90 тысяч", "пришло 50000", "заработал 300 долларов", "got paid 1500", "salary came in" → kind "income"
+  amount: MAJOR units exactly as spoken — 450 means 450, 12.5 means 12.5. NEVER convert to kopecks/cents, never multiply by 100.
+  Russian numerals spoken as words must be resolved to digits: "четыреста пятьдесят" → 450, "девяносто тысяч" → 90000, "90 тысяч" → 90000, "полторы тысячи" → 1500, "два с половиной" → 2.5.
+  categoryName: if context lists existing categories and one plausibly fits the thing bought ("продукты"/"еда" → Продукты, "такси"/"метро" → Транспорт, "coffee"/"lunch" → Cafés, "зарплата" → Зарплата), use that EXACT existing name. Otherwise use the spoken noun. Empty string "" when nothing was named.
+  date: only when the user said one ("вчера" → yesterday's date, "сегодня" → today's date); null otherwise.
+  note: extra detail worth keeping, else null.
+
 PRIORITY signals:
   срочно / важно / ASAP / urgent / горит → high
   потом / когда-нибудь / не срочно / someday / later → low
@@ -137,31 +168,42 @@ LANGUAGE: Keep all text in the ORIGINAL language. Never translate.
 EXAMPLES:
 
 Input: "дом" (no existing projects)
-Output: {"projects":[{"name":"Дом","status":"active","description":null,"color":null}],"tasks":[],"routines":[],"people":[],"notes":[]}
+Output: {"projects":[{"name":"Дом","status":"active","description":null,"color":null}],"tasks":[],"routines":[],"people":[],"notes":[],"expenses":[]}
 
 Input: "задача в Дейлик обновить дизайн" (existing projects: "Дэйлик (daylik)")
-Output: {"projects":[],"tasks":[{"projectName":"Дэйлик","title":"Обновить дизайн","status":"todo","priority":"medium","dueDate":null,"dueTime":null,"labels":[],"notifyMins":null,"description":null}],"routines":[],"people":[],"notes":[]}
+Output: {"projects":[],"tasks":[{"projectName":"Дэйлик","title":"Обновить дизайн","status":"todo","priority":"medium","dueDate":null,"dueTime":null,"labels":[],"notifyMins":null,"description":null}],"routines":[],"people":[],"notes":[],"expenses":[]}
 
 Input: "встреча с командой завтра в 15:00, напомни за 30 минут"
-Output: {"projects":[],"tasks":[{"projectName":"Inbox","title":"Встреча с командой","status":"todo","priority":"medium","dueDate":"<tomorrow>","dueTime":"15:00","labels":[],"notifyMins":[30],"description":null}],"routines":[],"people":[],"notes":[]}
+Output: {"projects":[],"tasks":[{"projectName":"Inbox","title":"Встреча с командой","status":"todo","priority":"medium","dueDate":"<tomorrow>","dueTime":"15:00","labels":[],"notifyMins":[30],"description":null}],"routines":[],"people":[],"notes":[],"expenses":[]}
 
 Input: "зарядка по утрам, напомни в 7:00"
-Output: {"projects":[],"tasks":[],"routines":[{"title":"Зарядка","category":"Health","repeatDays":["mon","tue","wed","thu","fri","sat","sun"],"preferredTime":"morning","priority":"medium","notifyTimes":["07:00"]}],"people":[],"notes":[]}
+Output: {"projects":[],"tasks":[],"routines":[{"title":"Зарядка","category":"Health","repeatDays":["mon","tue","wed","thu","fri","sat","sun"],"preferredTime":"morning","priority":"medium","notifyTimes":["07:00"]}],"people":[],"notes":[],"expenses":[]}
 
 Input: "добавь контакт Маша с отношением Семья"
-Output: {"projects":[],"tasks":[],"routines":[],"people":[{"name":"Маша","relationship":"family","company":null,"notes":null}],"notes":[]}
+Output: {"projects":[],"tasks":[],"routines":[],"people":[{"name":"Маша","relationship":"family","company":null,"notes":null}],"notes":[],"expenses":[]}
 
 Input: "хочу заняться ремонтом, надо купить краску и вызвать мастера"
-Output: {"projects":[{"name":"Ремонт","status":"active","description":null,"color":null}],"tasks":[{"projectName":"Ремонт","title":"Купить краску","status":"todo","priority":"medium","dueDate":null,"dueTime":null,"labels":[],"notifyMins":null,"description":null},{"projectName":"Ремонт","title":"Вызвать мастера","status":"todo","priority":"medium","dueDate":null,"dueTime":null,"labels":[],"notifyMins":null,"description":null}],"routines":[],"people":[],"notes":[]}
+Output: {"projects":[{"name":"Ремонт","status":"active","description":null,"color":null}],"tasks":[{"projectName":"Ремонт","title":"Купить краску","status":"todo","priority":"medium","dueDate":null,"dueTime":null,"labels":[],"notifyMins":null,"description":null},{"projectName":"Ремонт","title":"Вызвать мастера","status":"todo","priority":"medium","dueDate":null,"dueTime":null,"labels":[],"notifyMins":null,"description":null}],"routines":[],"people":[],"notes":[],"expenses":[]}
 
 Input: "купить продукты сегодня срочно и позвонить маме"
-Output: {"projects":[],"tasks":[{"projectName":"Inbox","title":"Купить продукты","status":"todo","priority":"high","dueDate":"<today>","dueTime":null,"labels":[],"notifyMins":null,"description":null},{"projectName":"Inbox","title":"Позвонить маме","status":"todo","priority":"medium","dueDate":null,"dueTime":null,"labels":[],"notifyMins":null,"description":null}],"routines":[],"people":[],"notes":[]}
+Output: {"projects":[],"tasks":[{"projectName":"Inbox","title":"Купить продукты","status":"todo","priority":"high","dueDate":"<today>","dueTime":null,"labels":[],"notifyMins":null,"description":null},{"projectName":"Inbox","title":"Позвонить маме","status":"todo","priority":"medium","dueDate":null,"dueTime":null,"labels":[],"notifyMins":null,"description":null}],"routines":[],"people":[],"notes":[],"expenses":[]}
+
+Input: "потратил четыреста пятьдесят на продукты" (existing categories: Продукты, Кафе, Транспорт, Зарплата)
+Output: {"projects":[],"tasks":[],"routines":[],"people":[],"notes":[],"expenses":[{"kind":"expense","amount":450,"categoryName":"Продукты","date":null,"note":null}]}
+
+Input: "получил зарплату 90 тысяч и отдал 1200 за такси" (existing categories: Продукты, Кафе, Транспорт, Зарплата)
+Output: {"projects":[],"tasks":[],"routines":[],"people":[],"notes":[],"expenses":[{"kind":"income","amount":90000,"categoryName":"Зарплата","date":null,"note":null},{"kind":"expense","amount":1200,"categoryName":"Транспорт","date":null,"note":null}]}
+
+Input: "spent 20 on coffee" (existing categories: Groceries, Cafés, Transport)
+Output: {"projects":[],"tasks":[],"routines":[],"people":[],"notes":[],"expenses":[{"kind":"expense","amount":20,"categoryName":"Cafés","date":null,"note":null}]}
 
 RULES:
 - Empty array [] for unused categories — never null for arrays
 - Replace <today> and <tomorrow> with actual YYYY-MM-DD dates from the user message
 - If unsure project vs task, prefer task
 - Extract EVERY item mentioned, don't skip anything
+- A statement that money was spent or received is an "expenses" entry, NOT a task — "потратил 450 на продукты" is an expense, "купить продукты" is a task
+- expenses[].amount is always MAJOR units as spoken; never kopecks/cents, never a string
 - For notifyMins/notifyTimes: null means "no notification requested" — never guess`
 
 export default defineEventHandler(async (event) => {
@@ -170,14 +212,15 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: 'transcript is required' })
   }
 
+  const projectNames  = body.context?.projects ?? []
+  const peopleNames   = body.context?.people?.map(p => p.name) ?? []
+  const categoryNames = body.context?.categories ?? []
+
   const apiKey = process.env.GROQ_API_KEY
   if (!apiKey || apiKey === 'your-groq-api-key-here') {
     console.warn('[ai-parse] GROQ_API_KEY not set, falling back to mock parser')
-    return mockParseTranscript(body.transcript)
+    return resolveExpenseCategories(mockParseTranscript(body.transcript), categoryNames)
   }
-
-  const projectNames = body.context?.projects ?? []
-  const peopleNames  = body.context?.people?.map(p => p.name) ?? []
 
   try {
     const { default: OpenAI } = await import('openai')
@@ -202,6 +245,9 @@ export default defineEventHandler(async (event) => {
     if (body.context?.people?.length) {
       userMsg += `\nExisting contacts (don't recreate): ${body.context.people.map(p => `${p.name} (${p.relationship})`).join(', ')}`
     }
+    if (categoryNames.length) {
+      userMsg += `\nExisting categories (match by name; use EXACT existing name): ${categoryNames.join(', ')}`
+    }
     userMsg += `\n\nTranscript: "${body.transcript}"`
 
     const response = await client.chat.completions.create({
@@ -220,6 +266,7 @@ export default defineEventHandler(async (event) => {
     const parsed = JSON.parse(jsonMatch?.[0] ?? text) as AIDraft
     parsed.people ??= []
     parsed.notes  ??= []
+    parsed.expenses ??= []
 
     // ── Post-process: fuzzy-match projectName against real project list ──────────
     // Catches cases where the AI didn't normalize a phonetic variant itself
@@ -230,12 +277,15 @@ export default defineEventHandler(async (event) => {
       }
     }
 
+    // Same treatment for spoken expense categories ("продукты" → "Продукты")
+    resolveExpenseCategories(parsed, categoryNames)
+
     console.log('[ai-parse] parsed result:', JSON.stringify(parsed))
     return parsed
   }
   catch (err) {
     console.error('[ai-parse] Groq error, falling back to mock:', err)
-    return mockParseTranscript(body.transcript)
+    return resolveExpenseCategories(mockParseTranscript(body.transcript), categoryNames)
   }
 })
 
@@ -272,9 +322,86 @@ function inferCategory(title: string): string {
   return 'General'
 }
 
+// ─── Money statements ────────────────────────────────────────────────────────
+// "потратил 450 на продукты", "spent 20 on coffee", "получил зарплату 90 тысяч".
+// Capture groups: 1 = words between the verb and the amount, 2 = digits,
+// 3 = thousand multiplier, 4 = the noun after "на"/"за"/"on"/"for".
+
+const MONEY_WORD   = '[^\\s\\d,.;!?]+'
+const MONEY_AMOUNT = '(\\d{1,3}(?:[\\s\\u00A0\\u202F]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)\\s*(тысяч[аиу]?|тыс\\.?|k|thousand)?'
+const MONEY_UNIT   = '(?:рубл\\S*|руб\\.?|₽|доллар\\S*|евро|dollars?|bucks|euros?|usd|eur)?'
+const MONEY_TAIL   = `(?:\\s*(?:на|за|on|for)\\s+((?!и\\s|and\\s)${MONEY_WORD}(?:\\s+(?!и\\s|and\\s)${MONEY_WORD})?))?`
+
+function moneyRe(verbs: string): RegExp {
+  return new RegExp(`(?:${verbs})\\s+([^\\d,.;]{0,32}?)\\s*${MONEY_AMOUNT}\\s*${MONEY_UNIT}${MONEY_TAIL}`, 'gi')
+}
+
+const MONEY_PATTERNS: Array<{ kind: 'expense' | 'income'; re: RegExp }> = [
+  // Income first — "got paid 1500" would otherwise be claimed by the "paid" verb.
+  { kind: 'income',  re: moneyRe('получил(?:а|и)?|пришл[оаи]|заработал(?:а|и)?|зарплата|received|earned|got\\s+paid|salary') },
+  { kind: 'expense', re: moneyRe('потратил(?:а|и)?|истратил(?:а|и)?|отдал(?:а|и)?|заплатил(?:а|и)?|оплатил(?:а|и)?|купил(?:а|и)?|spent|paid|bought') },
+]
+
+/** "1 200,30" → 1200.3, "90 тысяч" → 90000. Null when it isn't a usable amount. */
+function parseSpokenAmount(digits: string, multiplier?: string): number | null {
+  const amount = Number(digits.replace(/[\s\u00A0\u202F]/g, '').replace(',', '.'))
+  if (!Number.isFinite(amount) || amount <= 0) return null
+  return multiplier ? amount * 1000 : amount
+}
+
+/**
+ * Spoken nouns → the category LABELS the client matches against
+ * (case-insensitively). The labels are what the user reads in the UI, not the
+ * internal slugs — so "Продукты", not "groceries".
+ */
+const MONEY_CATEGORY_LABELS: Record<string, string> = {
+  продукты: 'Продукты', продуктов: 'Продукты', еда: 'Продукты', food: 'Groceries', groceries: 'Groceries',
+  кофе: 'Кафе', кафе: 'Кафе', обед: 'Кафе', lunch: 'Cafés', coffee: 'Cafés',
+  такси: 'Транспорт', метро: 'Транспорт', бензин: 'Транспорт', транспорт: 'Транспорт', transport: 'Transport', taxi: 'Transport', fuel: 'Transport',
+  зарплата: 'Зарплата', salary: 'Salary', зарплату: 'Зарплата',
+  'got paid': 'Salary', 'gotpaid': 'Salary', 'получил зарплату': 'Зарплата',
+}
+
+/** Normalize a spoken noun and resolve it against the known labels. */
+function categoryLabelForNoun(noun: string): string {
+  const key = noun.trim().toLowerCase().replace(/[.,!?;:]+$/g, '')
+  return MONEY_CATEGORY_LABELS[key] ?? noun
+}
+
+/** Spoken noun: what follows "на"/"за"/"on"/"for", else what precedes the amount. */
+function moneyCategoryNoun(before: string, after?: string): string {
+  const raw = (after || before || '').trim().replace(/[.,!?;:]+$/, '')
+  // JS \b is ASCII-only, so the Cyrillic-safe word boundary is spelled out.
+  const noun = raw.replace(/(?:^|\s)(?:на|за|в|по|on|for|of)\s*$/i, '').trim().split(/\s+/).slice(0, 3).join(' ')
+  return categoryLabelForNoun(noun)
+}
+
+/**
+ * Pull every money statement out of the transcript, returning the leftover text
+ * so the task parser doesn't ALSO turn "потратил 450 на продукты" into a task.
+ */
+function extractExpenses(text: string): { expenses: AIDraftExpense[]; rest: string } {
+  const expenses: AIDraftExpense[] = []
+  const spans: Array<[number, number]> = []
+  let rest = text
+  for (const { kind, re } of MONEY_PATTERNS) {
+    for (const m of text.matchAll(re)) {
+      const start = m.index ?? 0
+      const end   = start + m[0].length
+      if (spans.some(([s, e]) => start < e && end > s)) continue   // both verb lists hit the same words
+      const amount = parseSpokenAmount(m[2], m[3])
+      if (amount === null) continue
+      spans.push([start, end])
+      expenses.push({ kind, amount, categoryName: moneyCategoryNoun(m[1], m[4]) })
+      rest = rest.replace(m[0], ' ')
+    }
+  }
+  return { expenses, rest }
+}
+
 function mockParseTranscript(transcript: string): AIDraft {
-  const result: AIDraft = { projects: [], tasks: [], routines: [], people: [], notes: [] }
-  const s = transcript.trim()
+  const result: AIDraft = { projects: [], tasks: [], routines: [], people: [], notes: [], expenses: [] }
+  let s = transcript.trim()
   const extractedProjectNames: string[] = []
 
   // ── Routines first (habitual language) ──────────────────────────────────────
@@ -290,6 +417,15 @@ function mockParseTranscript(transcript: string): AIDraft {
     const title = titleMatch ? cap(titleMatch[1].trim()) : cap(s)
     result.routines.push({ title, category: inferCategory(title), repeatDays, preferredTime, priority: 'medium' })
     return result
+  }
+
+  // ── Money statements (a spent/received amount is an expense, never a task) ───
+  const money = extractExpenses(s)
+  if (money.expenses.length) {
+    result.expenses.push(...money.expenses)
+    // The cut leaves a dangling conjunction ("… и надо позвонить маме")
+    s = money.rest.replace(/\s+/g, ' ').replace(/^(?:[,;]|и|and)\s+/i, '').trim()
+    if (!s) return result
   }
 
   // ── Projects ─────────────────────────────────────────────────────────────────

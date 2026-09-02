@@ -24,6 +24,7 @@ const navItems = computed(() => {
   ]
   if (navConfig.value.showPeople)  items.push({ path: '/people',  icon: 'people',  label: t('nav.people'),  badge: 0 })
   if (navConfig.value.showLibrary) items.push({ path: '/library', icon: 'library', label: t('nav.library'), badge: 0 })
+  if (navConfig.value.showFinance) items.push({ path: '/finance', icon: 'finance', label: t('nav.finance'), badge: 0 })
   return items
 })
 

@@ -4,7 +4,8 @@
     "projects": "Проекты",
     "routines": "Привычки",
     "people": "Люди",
-    "library": "Библиотека"
+    "library": "Библиотека",
+    "finance": "Финансы"
   },
   "act": {
     "voiceAdd": "Голосовой ввод",
@@ -86,6 +87,8 @@
     "passkey_duplicate": "На этом устройстве уже есть passkey для вашего аккаунта.",
     "logout": "Выйти",
     "nav_tabs": "Вкладки навигации",
+    "currency": "Валюта",
+    "currency_hint": "Только отображение — существующие суммы не пересчитываются",
     "style": "Стиль",
     "presets": {
       "default": "Default",
@@ -247,7 +250,10 @@
     "no_mic_hint": "Откройте приложение через HTTPS, чтобы использовать голос.",
     "badge_project": "Проект",
     "recording_failed": "Ошибка записи",
-    "parse_failed": "Не удалось проанализировать. Попробуйте ещё раз."
+    "parse_failed": "Не удалось проанализировать. Попробуйте ещё раз.",
+    "label_money": "Деньги",
+    "badge_expense": "Расход",
+    "badge_income": "Доход"
   },
   "task": {
     "new": "Новая задача",
@@ -380,5 +386,84 @@
     "success": "Вы в проекте! Переходим…",
     "invalid_title": "Приглашение не найдено",
     "invalid_desc": "Ссылка недействительна, уже использована или отозвана."
+  },
+  "finance": {
+    "title": "Финансы",
+    "tab_month": "Месяц",
+    "tab_trend": "Тренд",
+    "balance": "Баланс",
+    "income": "Доход",
+    "expense": "Расход",
+    "net": "Итого",
+    "add": "Добавить запись",
+    "amount": "Сумма",
+    "category": "Категория",
+    "account": "Счёт",
+    "account_from": "Откуда",
+    "account_to": "Куда",
+    "date": "Дата",
+    "note": "Заметка",
+    "note_placeholder": "Заметка (необязательно)",
+    "pick_category": "Выберите категорию",
+    "empty_title": "Пока ничего не записано",
+    "empty_hint": "Нажмите на микрофон и скажите «потратил 450 на продукты» — или добавьте вручную.",
+    "empty_month": "В этом месяце записей нет",
+    "delete_confirm": "Удалить запись?",
+    "budget": "Бюджет",
+    "budget_left": "Осталось {amount} из {budget}",
+    "budget_over": "Перерасход {amount}",
+    "budget_none": "Бюджеты не заданы",
+    "budget_ring": "бюджета",
+    "spent_today": "Потрачено сегодня",
+    "top_categories": "Куда уходит",
+    "trend_title": "Последние 6 месяцев",
+    "trend_avg": "В среднем {amount}/мес",
+    "vs_prev_more": "На {percent}% больше, чем в прошлом месяце",
+    "vs_prev_less": "На {percent}% меньше, чем в прошлом месяце",
+    "vs_prev_same": "Как в прошлом месяце",
+    "cat_above_usual": "{name}: на {percent}% выше обычного",
+    "categories": "Категории",
+    "manage": "Настроить",
+    "new_category": "Новая категория",
+    "edit_category": "Изменить категорию",
+    "category_name": "Название",
+    "category_icon": "Иконка",
+    "monthly_limit": "Бюджет на месяц",
+    "monthly_limit_hint": "Пусто — без бюджета для этой категории",
+    "delete_category_confirm": "Удалить категорию? Записи останутся, но потеряют категорию.",
+    "accounts": "Счета",
+    "new_account": "Новый счёт",
+    "edit_account": "Изменить счёт",
+    "account_name": "Название",
+    "opening_balance": "Начальный баланс",
+    "opening_balance_hint": "Сколько было на счёте до начала учёта",
+    "delete_account_confirm": "Удалить счёт? Записи останутся, но потеряют счёт.",
+    "kinds": {
+      "expense": "Расход",
+      "income": "Доход",
+      "transfer": "Перевод"
+    },
+    "account_kinds": {
+      "cash": "Наличные",
+      "card": "Карта",
+      "savings": "Накопления"
+    },
+    "account_labels": {
+      "cash": "Наличные"
+    },
+    "cat": {
+      "groceries": "Продукты",
+      "cafe": "Кафе",
+      "transport": "Транспорт",
+      "home": "Дом",
+      "health": "Здоровье",
+      "fun": "Развлечения",
+      "shopping": "Покупки",
+      "subscriptions": "Подписки",
+      "other": "Прочее",
+      "salary": "Зарплата",
+      "freelance": "Фриланс",
+      "other_income": "Прочий доход"
+    }
   }
 }

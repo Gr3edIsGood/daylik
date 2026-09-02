@@ -16,6 +16,7 @@ const extraTabs = computed(() => {
   const tabs = []
   if (navConfig.value.showPeople)  tabs.push({ to: '/people',  label: t('nav.people'),  icon: 'people'  })
   if (navConfig.value.showLibrary) tabs.push({ to: '/library', label: t('nav.library'), icon: 'library' })
+  if (navConfig.value.showFinance) tabs.push({ to: '/finance', label: t('nav.finance'), icon: 'finance' })
   return tabs
 })
 

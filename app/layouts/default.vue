@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { Bell, BellOff, LogOut, Users, BookOpen, Fingerprint, Trash2 } from '@lucide/vue'
+import { Bell, BellOff, LogOut, Users, BookOpen, Wallet, Fingerprint, Trash2 } from '@lucide/vue'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
 import { useRoutinesStore } from '~/stores/routines'
 import { useContactsStore } from '~/stores/contacts'
 import { useLibraryStore }  from '~/stores/library'
+import { useFinanceStore }  from '~/stores/finance'
+import { SUPPORTED_CURRENCIES } from '~/lib/money'
 import { ACCENT_COLORS }    from '~/composables/useAccent'
 import type { AccentColor } from '~/composables/useAccent'
 import { UI_PRESETS, preloadPresetFonts } from '~/composables/useUiPreset'
@@ -14,6 +16,7 @@ const tasksStore    = useTasksStore()
 const routinesStore = useRoutinesStore()
 const contactsStore = useContactsStore()
 const libraryStore  = useLibraryStore()
+const financeStore  = useFinanceStore()
 
 const { clear: clearSession, session, loggedIn } = useUserSession()
 const { isDark, toggleDark }  = useTheme()
@@ -21,6 +24,7 @@ const { locale, setLocale, t } = useI18n()
 
 const { showSettings, showVoice, showNewTask } = useAppState()
 const { navConfig, toggle: toggleNav } = useNavConfig()
+const { currency, setCurrency } = useCurrency()
 const push = reactive(usePushNotifications())
 const passkeys = reactive(usePasskeys())
 
@@ -76,6 +80,7 @@ async function logout() {
   routinesStore.$reset()
   contactsStore.$reset()
   libraryStore.$reset()
+  financeStore.$reset()
   await navigateTo('/auth')
 }
 
@@ -86,6 +91,11 @@ async function hydrateAll() {
     routinesStore.hydrate().catch((e: unknown) => console.warn('routines hydration failed', e)),
     contactsStore.hydrate().catch((e: unknown) => console.warn('contacts hydration failed', e)),
     libraryStore.hydrate().catch((e: unknown) => console.warn('library hydration failed', e)),
+    // The finance endpoint seeds a starter account + categories on its first
+    // hit, so it is only touched for users who actually enabled the module.
+    navConfig.value.showFinance
+      ? financeStore.hydrate().catch((e: unknown) => console.warn('finance hydration failed', e))
+      : Promise.resolve(),
   ])
 }
 
@@ -98,6 +108,13 @@ if (import.meta.client) {
 watch(loggedIn, async (v) => {
   if (!v || !import.meta.client) return
   await hydrateAll()
+})
+
+// Enabling Finance mid-session: pull the data so Today's money line and the
+// nav tab work without a reload.
+watch(() => navConfig.value.showFinance, (on) => {
+  if (!on || !import.meta.client) return
+  financeStore.hydrate().catch((e: unknown) => console.warn('finance hydration failed', e))
 })
 </script>
 
@@ -386,7 +403,7 @@ watch(loggedIn, async (v) => {
             </template>
           </div>
 
-          <!-- Nav tabs: People & Library toggles -->
+          <!-- Nav tabs: People, Library & Finance toggles -->
           <div>
             <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
               {{ t('settings.nav_tabs') }}
@@ -426,7 +443,43 @@ watch(loggedIn, async (v) => {
                   <span class="rounded-full bg-white w-[22px] h-[22px]" style="box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: all .2s" />
                 </button>
               </div>
+              <!-- Finance toggle -->
+              <div class="flex items-center gap-3 px-4 py-3 rounded-xl bg-secondary">
+                <Wallet :size="16" class="text-primary flex-none" />
+                <span class="flex-1 text-sm font-semibold">{{ t('nav.finance') }}</span>
+                <button
+                  class="rounded-full transition-all flex-none"
+                  :style="{
+                    width: '46px', height: '28px', padding: '3px',
+                    background: navConfig.showFinance ? 'var(--primary)' : 'var(--border)',
+                    display: 'flex',
+                    justifyContent: navConfig.showFinance ? 'flex-end' : 'flex-start',
+                  }"
+                  @click="toggleNav('showFinance')"
+                >
+                  <span class="rounded-full bg-white w-[22px] h-[22px]" style="box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: all .2s" />
+                </button>
+              </div>
             </div>
+          </div>
+
+          <!-- Currency -->
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">
+              {{ t('settings.currency') }}
+            </p>
+            <div class="grid grid-cols-4 gap-2">
+              <button
+                v-for="code in SUPPORTED_CURRENCIES"
+                :key="code"
+                class="flex items-center justify-center h-11 rounded-xl border text-sm font-semibold transition-colors"
+                :class="currency === code ? 'bg-primary text-primary-foreground border-primary' : 'bg-card border-border text-foreground'"
+                @click="setCurrency(code)"
+              >
+                {{ code }}
+              </button>
+            </div>
+            <p class="text-xs text-muted-foreground mt-2">{{ t('settings.currency_hint') }}</p>
           </div>
 
           <!-- Sign out -->

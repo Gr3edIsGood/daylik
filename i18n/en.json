@@ -4,7 +4,8 @@
     "projects": "Projects",
     "routines": "Routines",
     "people": "People",
-    "library": "Library"
+    "library": "Library",
+    "finance": "Finance"
   },
   "act": {
     "voiceAdd": "Voice Add",
@@ -86,6 +87,8 @@
     "passkey_duplicate": "This device already has a passkey for your account.",
     "logout": "Sign out",
     "nav_tabs": "Navigation tabs",
+    "currency": "Currency",
+    "currency_hint": "Display only — switching does not convert existing amounts",
     "style": "Style",
     "presets": {
       "default": "Default",
@@ -247,7 +250,10 @@
     "no_mic_hint": "Open via HTTPS to use voice, or type your request below.",
     "badge_project": "Project",
     "recording_failed": "Recording failed",
-    "parse_failed": "Could not analyze input. Try again."
+    "parse_failed": "Could not analyze input. Try again.",
+    "label_money": "Money",
+    "badge_expense": "Expense",
+    "badge_income": "Income"
   },
   "task": {
     "new": "New Task",
@@ -380,5 +386,84 @@
     "success": "Joined! Redirecting…",
     "invalid_title": "Invite not found",
     "invalid_desc": "This invite link is invalid, already used, or has been revoked."
+  },
+  "finance": {
+    "title": "Finance",
+    "tab_month": "Month",
+    "tab_trend": "Trend",
+    "balance": "Balance",
+    "income": "Income",
+    "expense": "Spent",
+    "net": "Net",
+    "add": "Add entry",
+    "amount": "Amount",
+    "category": "Category",
+    "account": "Account",
+    "account_from": "From",
+    "account_to": "To",
+    "date": "Date",
+    "note": "Note",
+    "note_placeholder": "Note (optional)",
+    "pick_category": "Pick a category",
+    "empty_title": "Nothing tracked yet",
+    "empty_hint": "Tap the mic and say \"spent 450 on groceries\" — or add it by hand.",
+    "empty_month": "No entries this month",
+    "delete_confirm": "Delete this entry?",
+    "budget": "Budget",
+    "budget_left": "{amount} left of {budget}",
+    "budget_over": "{amount} over budget",
+    "budget_none": "No budgets set",
+    "budget_ring": "of budget",
+    "spent_today": "Spent today",
+    "top_categories": "Where it goes",
+    "trend_title": "Last 6 months",
+    "trend_avg": "Average {amount}/mo",
+    "vs_prev_more": "{percent}% more than last month",
+    "vs_prev_less": "{percent}% less than last month",
+    "vs_prev_same": "Same as last month",
+    "cat_above_usual": "{name}: {percent}% above usual",
+    "categories": "Categories",
+    "manage": "Manage",
+    "new_category": "New category",
+    "edit_category": "Edit category",
+    "category_name": "Name",
+    "category_icon": "Icon",
+    "monthly_limit": "Monthly budget",
+    "monthly_limit_hint": "Empty = no budget for this category",
+    "delete_category_confirm": "Delete this category? Its entries stay but lose the category.",
+    "accounts": "Accounts",
+    "new_account": "New account",
+    "edit_account": "Edit account",
+    "account_name": "Name",
+    "opening_balance": "Opening balance",
+    "opening_balance_hint": "What the account held before you started tracking",
+    "delete_account_confirm": "Delete this account? Its entries stay but lose the account.",
+    "kinds": {
+      "expense": "Expense",
+      "income": "Income",
+      "transfer": "Transfer"
+    },
+    "account_kinds": {
+      "cash": "Cash",
+      "card": "Card",
+      "savings": "Savings"
+    },
+    "account_labels": {
+      "cash": "Cash"
+    },
+    "cat": {
+      "groceries": "Groceries",
+      "cafe": "Cafés",
+      "transport": "Transport",
+      "home": "Home",
+      "health": "Health",
+      "fun": "Fun",
+      "shopping": "Shopping",
+      "subscriptions": "Subscriptions",
+      "other": "Other",
+      "salary": "Salary",
+      "freelance": "Freelance",
+      "other_income": "Other income"
+    }
   }
 }

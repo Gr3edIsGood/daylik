@@ -151,6 +151,58 @@ export const libraryItems = sqliteTable('library_items', {
   updatedAt: text('updated_at').notNull(),
 })
 
+// ─── Finance ──────────────────────────────────────────────────────────────────
+
+export const financeAccounts = sqliteTable('finance_accounts', {
+  id:                  text('id').primaryKey(),
+  userId:              text('user_id').notNull(),
+  // Same localization contract as categories: the seeded account carries a
+  // slug so the client can label it per-locale; renamed/custom ones have null.
+  slug:                text('slug'),
+  name:                text('name').notNull(),
+  kind:                text('kind').notNull().default('cash'),  // 'cash' | 'card' | 'savings'
+  // Balance the account held before the first tracked transaction. Current
+  // balance is derived (opening + income − expense ± transfers), never stored,
+  // so editing any transaction can't leave a stale cached total behind.
+  openingBalanceMinor: integer('opening_balance_minor').notNull().default(0),
+  archived:            integer('archived', { mode: 'boolean' }).notNull().default(false),
+  createdAt:           text('created_at').notNull(),
+  updatedAt:           text('updated_at').notNull(),
+})
+
+export const financeCategories = sqliteTable('finance_categories', {
+  id:                text('id').primaryKey(),
+  userId:            text('user_id').notNull(),
+  // Seeded categories carry a stable slug so the client can localize them
+  // (`finance.cat.<slug>`); user-created ones have slug = null and render `name`.
+  slug:              text('slug'),
+  name:              text('name').notNull(),
+  icon:              text('icon').notNull().default('💸'),
+  color:             text('color').notNull().default('#64748B'),
+  kind:              text('kind').notNull().default('expense'),  // 'expense' | 'income'
+  monthlyLimitMinor: integer('monthly_limit_minor'),             // null = no budget
+  sortOrder:         integer('sort_order').notNull().default(0),
+  createdAt:         text('created_at').notNull(),
+  updatedAt:         text('updated_at').notNull(),
+})
+
+export const transactions = sqliteTable('transactions', {
+  id:     text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  kind:   text('kind').notNull().default('expense'),  // 'expense' | 'income' | 'transfer'
+  // Minor units (kopecks/cents), always positive — `kind` carries the direction.
+  // Integer, not real: float cents drift once you sum a month of rows.
+  amountMinor: integer('amount_minor').notNull(),
+  accountId:   text('account_id'),
+  toAccountId: text('to_account_id'),  // transfer destination, else null
+  categoryId:  text('category_id'),    // null for transfers
+  projectId:   text('project_id'),     // optional link to a project/retainer
+  date:        text('date').notNull(), // YYYY-MM-DD
+  note:        text('note'),
+  createdAt:   text('created_at').notNull(),
+  updatedAt:   text('updated_at').notNull(),
+})
+
 // ─── Passkeys (WebAuthn) ──────────────────────────────────────────────────────
 
 export const webauthnCredentials = sqliteTable('webauthn_credentials', {

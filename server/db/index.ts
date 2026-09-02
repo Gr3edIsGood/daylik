@@ -196,3 +196,50 @@ if (!existingCols('push_subscriptions').includes('tz')) {
   sqlite.exec(`ALTER TABLE push_subscriptions ADD COLUMN tz TEXT`)
 }
 
+// ─── Finance tables (added in v4) ────────────────────────────────────────────
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS finance_accounts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    slug TEXT,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'cash',
+    opening_balance_minor INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_finance_accounts_user ON finance_accounts(user_id);
+
+  CREATE TABLE IF NOT EXISTS finance_categories (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    slug TEXT,
+    name TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT '💸',
+    color TEXT NOT NULL DEFAULT '#64748B',
+    kind TEXT NOT NULL DEFAULT 'expense',
+    monthly_limit_minor INTEGER,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_finance_categories_user ON finance_categories(user_id);
+
+  CREATE TABLE IF NOT EXISTS transactions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'expense',
+    amount_minor INTEGER NOT NULL,
+    account_id TEXT,
+    to_account_id TEXT,
+    category_id TEXT,
+    project_id TEXT,
+    date TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  -- Every read is "this user's rows for a month range", so index the pair.
+  CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
+`)

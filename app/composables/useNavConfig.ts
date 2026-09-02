@@ -1,11 +1,12 @@
 export interface NavConfig {
   showPeople:  boolean
   showLibrary: boolean
+  showFinance: boolean
 }
 
 const STORAGE_KEY = 'daylik:nav'
 
-const state = ref<NavConfig>({ showPeople: false, showLibrary: false })
+const state = ref<NavConfig>({ showPeople: false, showLibrary: false, showFinance: false })
 let initialized = false
 
 export function useNavConfig() {

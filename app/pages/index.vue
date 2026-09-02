@@ -3,11 +3,14 @@ import { Settings } from '@lucide/vue'
 import { useTasksStore }    from '~/stores/tasks'
 import { useRoutinesStore } from '~/stores/routines'
 import { useProjectsStore } from '~/stores/projects'
+import { useFinanceStore }  from '~/stores/finance'
+import { currentMonthKey }  from '~/lib/money'
 import type { Task } from '~/types'
 
 const tasksStore    = useTasksStore()
 const routinesStore = useRoutinesStore()
 const projectsStore = useProjectsStore()
+const financeStore  = useFinanceStore()
 const { t, locale } = useI18n()
 const isDesktop     = useIsDesktop()
 
@@ -57,6 +60,27 @@ const overdueCount = computed(() =>
     return new Date(t.dueDate + 'T00:00:00') < new Date(new Date().setHours(0, 0, 0, 0))
   }).length,
 )
+
+// ── Money (Finance module, optional) ─────────────────────────────────────────
+const { navConfig } = useNavConfig()
+const { money }     = useCurrency()
+
+const monthKey = computed(() => currentMonthKey())
+
+// Today is a work surface, not an onboarding one: the money line appears only
+// once the module is on AND the month actually has entries to summarise.
+const showMoney = computed(() =>
+  navConfig.value.showFinance && financeStore.forMonth(monthKey.value).length > 0,
+)
+
+const budgetLine = computed(() => {
+  const { budgetMinor, budgetedSpentMinor } = financeStore.summaryFor(monthKey.value)
+  if (budgetMinor <= 0) return null
+  const remaining = budgetMinor - budgetedSpentMinor
+  return remaining >= 0
+    ? { over: false, text: t('finance.budget_left', { amount: money(remaining), budget: money(budgetMinor) }) }
+    : { over: true,  text: t('finance.budget_over', { amount: money(-remaining) }) }
+})
 
 // ── Project lookup ────────────────────────────────────────────────────────────
 const projById = computed(() =>
@@ -161,6 +185,17 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
                 <div class="d-stat-label">{{ t('stat.overdue') }}</div>
               </div>
             </div>
+            <!-- Money line (Finance module) -->
+            <NuxtLink v-if="showMoney" to="/finance" class="d-money-line">
+              <LayoutNavIcon name="finance" :size="16" :stroke-width="2.2" />
+              <span class="d-money-label">{{ t('finance.spent_today') }}</span>
+              <span class="d-money-value">{{ money(financeStore.spentTodayMinor) }}</span>
+              <span
+                v-if="budgetLine"
+                class="d-money-budget"
+                :style="budgetLine.over ? 'color: var(--destructive)' : ''"
+              >{{ budgetLine.text }}</span>
+            </NuxtLink>
           </div>
         </div>
 
@@ -319,6 +354,30 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
           </div>
         </div>
       </div>
+
+      <!-- Money line (Finance module) -->
+      <NuxtLink
+        v-if="showMoney"
+        to="/finance"
+        class="mt-[13px] flex items-center gap-[11px] px-[15px] py-[13px] rounded-[15px] bg-card border border-border"
+        style="box-shadow: var(--shadow-card)"
+      >
+        <span
+          class="w-[30px] h-[30px] rounded-[9px] grid place-items-center flex-none"
+          style="background: var(--d-accent-soft); color: var(--primary)"
+        >
+          <LayoutNavIcon name="finance" :size="18" :stroke-width="2.2" />
+        </span>
+        <div class="flex-1 min-w-0">
+          <div class="text-[14.5px] font-bold">{{ t('finance.spent_today') }}</div>
+          <div
+            v-if="budgetLine"
+            class="text-[11.5px] truncate"
+            :class="budgetLine.over ? 'text-destructive' : 'text-muted-foreground'"
+          >{{ budgetLine.text }}</div>
+        </div>
+        <span class="text-[15px] font-extrabold flex-none">{{ money(financeStore.spentTodayMinor) }}</span>
+      </NuxtLink>
 
       <!-- Quick actions -->
       <div class="grid grid-cols-2 gap-[11px] mt-[13px]">
@@ -586,4 +645,35 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
   transition: border-color .15s;
 }
 .d-routine-row:hover { border-color: var(--input); }
+.d-money-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  color: var(--muted-foreground);
+  transition: border-color .15s;
+}
+.d-money-line:hover { border-color: var(--input); }
+.d-money-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.d-money-value {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+.d-money-budget {
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 </style>
