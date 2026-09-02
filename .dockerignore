@@ -1,6 +1,7 @@
 .nuxt
 .output
 .data
+data
 node_modules
 *.log
 .env

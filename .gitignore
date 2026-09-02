@@ -1,6 +1,7 @@
 # Nuxt dev/build outputs
 .output
 .data
+data
 .nuxt
 .nitro
 .cache
@@ -16,6 +17,10 @@ node_modules
 .env
 .env.*
 !.env.example
+
+# DB dumps
+daylik-dump.db*
+db-backup-*/
 
 # Misc
 .DS_Store
