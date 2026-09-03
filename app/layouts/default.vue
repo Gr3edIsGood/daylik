@@ -331,13 +331,6 @@ watch(() => navConfig.value.showFinance, (on) => {
                 <span v-if="!push.isLoading" class="text-xs opacity-60">{{ push.isEnabled ? 'ON' : 'OFF' }}</span>
               </button>
               <p v-if="push.errorMsg" class="text-xs text-destructive mt-1.5 break-all">{{ push.errorMsg }}</p>
-              <button
-                v-if="push.isEnabled"
-                class="mt-2 w-full h-9 rounded-xl border border-border text-xs text-muted-foreground hover:text-foreground hover:border-foreground transition-colors"
-                @click="push.sendTestNotification()"
-              >
-                {{ t('push.test') }}
-              </button>
             </template>
             <template v-else>
               <div class="rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">

@@ -163,14 +163,6 @@ export function usePushNotifications() {
     }
   }
 
-  async function sendTestNotification() {
-    try {
-      await $fetch('/api/push/test', { method: 'POST' })
-    }
-    catch (e: any) {
-      errorMsg.value = e?.data?.message ?? e?.message ?? 'test failed'
-    }
-  }
 
-  return { isSupported, isEnabled, isLoading, errorMsg, enable, disable, sendTestNotification }
+  return { isSupported, isEnabled, isLoading, errorMsg, enable, disable }
 }

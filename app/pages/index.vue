@@ -70,7 +70,7 @@ const monthKey = computed(() => currentMonthKey())
 // Today is a work surface, not an onboarding one: the money line appears only
 // once the module is on AND the month actually has entries to summarise.
 const showMoney = computed(() =>
-  navConfig.value.showFinance && financeStore.forMonth(monthKey.value).length > 0,
+  navConfig.value.showFinance && financeStore.forPeriod(monthKey.value).length > 0,
 )
 
 const budgetLine = computed(() => {

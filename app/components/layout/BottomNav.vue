@@ -58,7 +58,7 @@ function isActive(path: string) {
 
           <NuxtLink
             :to="tab.to"
-            class="flex-1 flex flex-col items-center justify-center gap-[3px] px-1 transition-colors"
+            class="flex-1 min-w-0 flex flex-col items-center justify-center gap-[3px] px-1 transition-colors"
             :class="isActive(tab.to) ? 'text-primary' : 'text-muted-foreground'"
           >
             <!-- People & Library use Lucide icons; core tabs use NavIcon SVGs -->
