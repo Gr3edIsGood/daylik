@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@lucide/vue": "^1.17.0",
-    "@nuxtjs/i18n": "^10.4.0",
+    "@nuxtjs/i18n": "^10.6.0",
     "@pinia/nuxt": "^0.11.3",
     "@simplewebauthn/browser": "^11.0.0",
     "@simplewebauthn/server": "^11.0.0",
@@ -21,7 +21,7 @@
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.2",
     "lucide-vue-next": "^1.0.0",
-    "nuxt": "^4.0.0",
+    "nuxt": "^4.5.2",
     "nuxt-auth-utils": "^0.5.29",
     "openai": "^6.42.0",
     "pinia": "^3.0.4",
@@ -40,15 +40,5 @@
     "tailwindcss": "^4.3.0",
     "typescript": "^5.5.0"
   },
-  "pnpm": {
-    "overrides": {
-      "semver": "^7.6.3"
-    },
-    "onlyBuiltDependencies": [
-      "@parcel/watcher",
-      "better-sqlite3",
-      "esbuild",
-      "vue-demi"
-    ]
-  }
+  "packageManager": "pnpm@11.24.0"
 }

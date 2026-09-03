@@ -16,6 +16,28 @@ export interface Project {
   client?: string
   createdAt: string
   updatedAt: string
+  // Sharing metadata (set by server, absent on own projects)
+  isShared?:        boolean
+  sharePermission?: 'view' | 'edit' | null
+  shareOwnerName?:  string | null
+}
+
+export interface ProjectShare {
+  id:              string
+  permission:      'view' | 'edit'
+  status:          'pending' | 'accepted'
+  token:           string
+  createdAt:       string
+  sharedWithName:  string | null   // null for pending invites
+}
+
+export interface JoinInvite {
+  projectId:    string
+  projectName:  string
+  projectIcon:  string
+  projectColor: string
+  permission:   'view' | 'edit'
+  ownerName:    string
 }
 
 // ─── Tasks ───────────────────────────────────────────────────────────────────
@@ -34,8 +56,12 @@ export interface Task {
   dueTime?: string
   labels: string[]
   notifyTimes?: number[]    // minutes before due time to send push, e.g. [30, 60]
+  recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   createdAt: string
   updatedAt: string
+  // Shared-project context (populated by server when task is in a shared project)
+  createdByMe?:       boolean
+  createdByUsername?: string  // display name of the creator (if not you)
 }
 
 // ─── Routines ────────────────────────────────────────────────────────────────
@@ -111,6 +137,79 @@ export interface LibraryItem {
   updatedAt: string
 }
 
+// ─── Finance ─────────────────────────────────────────────────────────────────
+
+export type AccountKind     = 'cash' | 'card' | 'savings'
+export type CategoryKind    = 'expense' | 'income'
+export type TransactionKind = 'expense' | 'income' | 'transfer'
+
+export interface FinanceAccount {
+  id: string
+  /** Set on the seeded account → UI renders `finance.account_labels.<slug>`. */
+  slug?: string | null
+  name: string
+  kind: AccountKind
+  /** Minor units (kopecks/cents) held before the first tracked transaction. */
+  openingBalanceMinor: number
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface FinanceCategory {
+  id: string
+  /** Set on seeded categories → UI renders `finance.cat.<slug>`; null → render `name`. */
+  slug?: string | null
+  name: string
+  icon: string
+  color: string
+  kind: CategoryKind
+  /** Monthly budget in minor units; null = untracked. */
+  monthlyLimitMinor?: number | null
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Transaction {
+  id: string
+  kind: TransactionKind
+  /** Minor units, always positive — direction comes from `kind`. */
+  amountMinor: number
+  accountId?: string | null
+  toAccountId?: string | null
+  categoryId?: string | null
+  projectId?: string | null
+  /** YYYY-MM-DD */
+  date: string
+  note?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** Per-category month rollup used by the analytics tab and the Today ring. */
+export interface CategorySpend {
+  category: FinanceCategory
+  spentMinor: number
+  /** Share of the month's total for this kind, 0–1. */
+  share: number
+  /** spent / monthlyLimitMinor, or null when the category has no budget. */
+  limitRatio: number | null
+}
+
+export interface MonthSummary {
+  /** YYYY-MM */
+  month: string
+  incomeMinor: number
+  expenseMinor: number
+  /** income − expense; negative means the month burned savings. */
+  netMinor: number
+  /** Sum of monthlyLimitMinor across expense categories that have one. */
+  budgetMinor: number
+  /** Spend inside budgeted categories only — comparable against budgetMinor. */
+  budgetedSpentMinor: number
+}
+
 // ─── AI Draft ────────────────────────────────────────────────────────────────
 
 export interface AIDraftProject {
@@ -156,12 +255,24 @@ export interface AIDraftNote {
   source?: string
 }
 
+export interface AIDraftExpense {
+  kind: 'expense' | 'income'
+  /** Major units as spoken ("450", "12.50") — converted to minor on save. */
+  amount: number
+  /** Matched against existing category names; unknown → category left unset. */
+  categoryName: string
+  /** YYYY-MM-DD; omitted means today. */
+  date?: string
+  note?: string
+}
+
 export interface AIDraft {
   projects: AIDraftProject[]
   tasks:    AIDraftTask[]
   routines: AIDraftRoutine[]
   people:   AIDraftPerson[]
   notes:    AIDraftNote[]
+  expenses: AIDraftExpense[]
 }
 
 // ─── Chat ────────────────────────────────────────────────────────────────────
@@ -173,6 +284,16 @@ export interface ChatMessage {
   role: ChatRole
   content: string
   createdAt: string
+}
+
+// ─── Passkeys ────────────────────────────────────────────────────────────────
+
+export interface Passkey {
+  id:          string
+  name:        string
+  backedUp:    boolean
+  createdAt:   string
+  lastUsedAt?: string
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────

@@ -13,3 +13,15 @@ services:
     environment:
       - NODE_ENV=production
       - NITRO_PORT=3000
+  # TLS origin for Cloudflare (host port 8443): terminates HTTPS, proxies to daylik
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: daylik-nginx
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      - daylik

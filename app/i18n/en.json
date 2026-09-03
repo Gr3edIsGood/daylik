@@ -2,8 +2,15 @@
   "nav": {
     "today": "Today",
     "projects": "Projects",
+    "routines": "Routines",
     "people": "People",
     "library": "Library"
+  },
+  "act": {
+    "voiceAdd": "Voice Add",
+    "newTask": "New task",
+    "newProject": "New project",
+    "newRoutine": "New routine"
   },
   "common": {
     "add": "Add",
@@ -29,28 +36,72 @@
     "setup": "Set up Passkey",
     "unlock": "Unlock with Passkey",
     "setup_hint": "Create a passkey to protect your data. Uses Face ID, Touch ID, or Windows Hello.",
-    "unlock_hint": "Authenticate with your device biometrics or security key."
+    "unlock_hint": "Authenticate with your device biometrics or security key.",
+    "tab_login": "Sign in",
+    "tab_register": "Register",
+    "username_placeholder": "Username",
+    "display_name_placeholder": "Display name (optional)",
+    "pw_placeholder": "Password",
+    "pw_confirm_placeholder": "Confirm password",
+    "login": "Sign in",
+    "register": "Create account",
+    "error_username_empty": "Username is required",
+    "error_pw_empty": "Password is required",
+    "error_pw_short": "Password must be at least 6 characters",
+    "error_pw_mismatch": "Passwords don't match",
+    "error_generic": "Something went wrong"
+  },
+  "pwa": {
+    "offline": "No internet connection",
+    "update_available": "New version available",
+    "update_now": "Update"
+  },
+  "push": {
+    "title": "Push Notifications",
+    "enabled": "Notifications enabled",
+    "disabled": "Enable notifications",
+    "test": "Send test notification",
+    "not_supported": "Push notifications are not supported in this browser."
   },
   "settings": {
     "title": "Settings",
     "appearance": "Appearance",
+    "accent": "Accent color",
     "theme_light": "Light",
     "theme_dark": "Dark",
     "language": "Language",
     "lang_en": "English",
     "lang_ru": "Русский",
-    "logout": "Sign out"
+    "logout": "Sign out",
+    "nav_tabs": "Navigation tabs",
+    "style": "Style",
+    "presets": {
+      "default": "Default",
+      "nova":    "Nova",
+      "sharp":   "Sharp",
+      "mono":    "Mono"
+    }
   },
   "today": {
     "greeting_morning": "Good morning",
     "greeting_afternoon": "Good afternoon",
     "greeting_evening": "Good evening",
     "completed_today": "completed today",
+    "progress_label": "Today's progress",
     "slipping": "0 tasks slipping | 1 task slipping | {n} tasks slipping",
+    "days_ago": "{n} days ago",
+    "no_routines_today": "No routines scheduled today",
     "routines": "Routines",
     "due_today": "Due Today",
     "no_tasks": "Nothing due today",
-    "add_task": "Add task"
+    "add_task": "Add task",
+    "all_done": "All done!",
+    "momentum": "{done} of {total}",
+    "remaining": "{routines} routines, {tasks} tasks left",
+    "add_to_start": "Add tasks or routines to get started",
+    "quick_voice": "Voice",
+    "quick_voice_hint": "Just say it out loud",
+    "quick_add": "Quick add"
   },
   "projects": {
     "title": "Projects",
@@ -67,7 +118,11 @@
     "create_retainer": "Create retainer",
     "new_task": "Task",
     "import_project": "Import project",
-    "export_project": "Export project"
+    "export_project": "Export project",
+    "count": "{n} projects",
+    "not_found": "Project not found",
+    "import_invalid": "Invalid Daylik export file",
+    "import_failed": "Import failed"
   },
   "routines": {
     "title": "Routines",
@@ -75,7 +130,16 @@
     "empty_hint": "Add daily habits to keep your day on track.",
     "best_streak": "Best streak: {n} days",
     "add": "Add routine",
-    "all": "All"
+    "all": "All",
+    "paused": "Paused",
+    "activeCount": "{n} active"
+  },
+  "stat": {
+    "routinesLeft": "Routines left",
+    "tasksDue": "Tasks due",
+    "overdue": "Overdue",
+    "open": "open",
+    "done": "done"
   },
   "people": {
     "title": "People",
@@ -84,7 +148,13 @@
     "all": "All People",
     "results": "Results",
     "no_contacts": "No contacts yet",
+    "no_contacts_yet": "No contacts yet",
+    "no_matches": "No matches found",
     "last": "Last:",
+    "last_contact_label": "Last contact:",
+    "full_name_placeholder": "Full name",
+    "months_ago": "{n}mo ago",
+    "years_ago": "{n}y ago",
     "reached_out": "Reached out",
     "add_someone": "Add someone",
     "add_person": "Add person",
@@ -117,6 +187,11 @@
     "edit_item": "Edit item",
     "type": "Type",
     "title_field": "Title (optional)",
+    "title_placeholder": "Title…",
+    "quote_placeholder": "Enter quote…",
+    "source_placeholder": "Source…",
+    "tags_placeholder": "idea, book, work",
+    "save_changes": "Save changes",
     "source": "Source (book / person / URL)",
     "tags": "Tags (comma-separated)",
     "favorite": "Mark as favorite",
@@ -157,7 +232,10 @@
     "label_people": "People",
     "label_notes": "Notes",
     "no_mic_title": "Microphone unavailable",
-    "no_mic_hint": "Open via HTTPS to use voice, or type your request below."
+    "no_mic_hint": "Open via HTTPS to use voice, or type your request below.",
+    "badge_project": "Project",
+    "recording_failed": "Recording failed",
+    "parse_failed": "Could not analyze input. Try again."
   },
   "task": {
     "new": "New Task",
@@ -179,6 +257,7 @@
     "reminders_empty": "No reminders set",
     "reminders_need_time": "Set a due time to add reminders",
     "add_reminder": "Add reminder",
+    "reminder_label": "{time} before",
     "save": "Save task",
     "priorities": {
       "low": "Low",
@@ -195,8 +274,14 @@
     }
   },
   "project": {
+    "new": "New Project",
+    "edit": "Edit Project",
+    "create": "Create project",
     "name": "Name",
+    "name_placeholder": "Project name",
     "description": "Description (optional)",
+    "description_placeholder": "What is this project about?",
+    "type": "Type",
     "color": "Color",
     "icon": "Icon",
     "status": "Status",
@@ -224,6 +309,9 @@
     "time": "Preferred time",
     "days": "Repeat days",
     "at_least_one_day": "Pick at least one day",
+    "preset_everyday": "Every day",
+    "preset_weekdays": "Weekdays",
+    "preset_weekends": "Weekends",
     "priority": "Priority",
     "reminders": "Reminders",
     "reminders_hint": "Push notification on active days at these times",
@@ -239,5 +327,38 @@
       "evening": "Evening",
       "night": "Night"
     }
+  },
+  "share": {
+    "title": "Share Project",
+    "permission_label": "Permission",
+    "permission": {
+      "view": "View only",
+      "view_desc": "Can see tasks, cannot add or edit",
+      "edit": "Can edit",
+      "edit_desc": "Can add tasks and edit their own"
+    },
+    "invite_link": "Invite link",
+    "generate_link": "Generate invite link",
+    "copy": "Copy",
+    "copied": "Copied!",
+    "regenerate": "New link",
+    "members": "Members",
+    "revoke": "Revoke",
+    "no_members": "No one has joined yet",
+    "unknown_user": "Unknown user",
+    "shared_by": "Shared by"
+  },
+  "join": {
+    "invited_by": "invited you to",
+    "permission_desc": {
+      "view": "You can view all tasks in this project",
+      "edit": "You can add tasks and edit your own"
+    },
+    "accept": "Accept Invitation",
+    "sign_in": "Sign in to accept",
+    "login_required": "You need an account to accept this invite",
+    "success": "Joined! Redirecting…",
+    "invalid_title": "Invite not found",
+    "invalid_desc": "This invite link is invalid, already used, or has been revoked."
   }
 }

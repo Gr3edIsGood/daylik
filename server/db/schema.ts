@@ -42,6 +42,7 @@ export const tasks = sqliteTable('tasks', {
   dueTime:     text('due_time'),
   labels:      text('labels').notNull().default('[]'),
   notifyTimes: text('notify_times'),  // JSON number[] — minutes before due time, e.g. [30, 60]
+  recurrence:  text('recurrence'),    // 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   createdAt:   text('created_at').notNull(),
   updatedAt:   text('updated_at').notNull(),
 })
@@ -116,7 +117,23 @@ export const pushSubscriptions = sqliteTable('push_subscriptions', {
   auth:      text('auth').notNull(),
   // How many minutes before task due time to notify (null = no task notifications)
   taskNotifyMinsBefore: integer('task_notify_mins_before'),
+  // IANA timezone of the subscribing device (e.g. 'Europe/Moscow');
+  // null → scheduler falls back to server time
+  tz:        text('tz'),
   createdAt: text('created_at').notNull(),
+})
+
+// ─── Project shares ───────────────────────────────────────────────────────────
+
+export const projectShares = sqliteTable('project_shares', {
+  id:               text('id').primaryKey(),
+  projectId:        text('project_id').notNull(),
+  ownerUserId:      text('owner_user_id').notNull(),
+  sharedWithUserId: text('shared_with_user_id'),     // null until accepted
+  permission:       text('permission').notNull(),     // 'view' | 'edit'
+  token:            text('token').notNull().unique(),
+  status:           text('status').notNull().default('pending'), // 'pending' | 'accepted'
+  createdAt:        text('created_at').notNull(),
 })
 
 // ─── Library ──────────────────────────────────────────────────────────────────
@@ -132,4 +149,81 @@ export const libraryItems = sqliteTable('library_items', {
   favorite:  integer('favorite', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
+})
+
+// ─── Finance ──────────────────────────────────────────────────────────────────
+
+export const financeAccounts = sqliteTable('finance_accounts', {
+  id:                  text('id').primaryKey(),
+  userId:              text('user_id').notNull(),
+  // Same localization contract as categories: the seeded account carries a
+  // slug so the client can label it per-locale; renamed/custom ones have null.
+  slug:                text('slug'),
+  name:                text('name').notNull(),
+  kind:                text('kind').notNull().default('cash'),  // 'cash' | 'card' | 'savings'
+  // Balance the account held before the first tracked transaction. Current
+  // balance is derived (opening + income − expense ± transfers), never stored,
+  // so editing any transaction can't leave a stale cached total behind.
+  openingBalanceMinor: integer('opening_balance_minor').notNull().default(0),
+  archived:            integer('archived', { mode: 'boolean' }).notNull().default(false),
+  createdAt:           text('created_at').notNull(),
+  updatedAt:           text('updated_at').notNull(),
+})
+
+export const financeCategories = sqliteTable('finance_categories', {
+  id:                text('id').primaryKey(),
+  userId:            text('user_id').notNull(),
+  // Seeded categories carry a stable slug so the client can localize them
+  // (`finance.cat.<slug>`); user-created ones have slug = null and render `name`.
+  slug:              text('slug'),
+  name:              text('name').notNull(),
+  icon:              text('icon').notNull().default('💸'),
+  color:             text('color').notNull().default('#64748B'),
+  kind:              text('kind').notNull().default('expense'),  // 'expense' | 'income'
+  monthlyLimitMinor: integer('monthly_limit_minor'),             // null = no budget
+  sortOrder:         integer('sort_order').notNull().default(0),
+  createdAt:         text('created_at').notNull(),
+  updatedAt:         text('updated_at').notNull(),
+})
+
+export const transactions = sqliteTable('transactions', {
+  id:     text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  kind:   text('kind').notNull().default('expense'),  // 'expense' | 'income' | 'transfer'
+  // Minor units (kopecks/cents), always positive — `kind` carries the direction.
+  // Integer, not real: float cents drift once you sum a month of rows.
+  amountMinor: integer('amount_minor').notNull(),
+  accountId:   text('account_id'),
+  toAccountId: text('to_account_id'),  // transfer destination, else null
+  categoryId:  text('category_id'),    // null for transfers
+  projectId:   text('project_id'),     // optional link to a project/retainer
+  date:        text('date').notNull(), // YYYY-MM-DD
+  note:        text('note'),
+  createdAt:   text('created_at').notNull(),
+  updatedAt:   text('updated_at').notNull(),
+})
+
+// ─── Passkeys (WebAuthn) ──────────────────────────────────────────────────────
+
+export const webauthnCredentials = sqliteTable('webauthn_credentials', {
+  // Base64URL credential id as issued by the authenticator
+  id:         text('id').primaryKey(),
+  userId:     text('user_id').notNull(),
+  publicKey:  text('public_key').notNull(),   // base64url COSE key
+  counter:    integer('counter').notNull().default(0),
+  backedUp:   integer('backed_up', { mode: 'boolean' }).notNull().default(false),
+  transports: text('transports').notNull().default('[]'),  // JSON string[]
+  aaguid:     text('aaguid'),
+  name:       text('name').notNull().default('Passkey'),   // user-facing device label
+  createdAt:  text('created_at').notNull(),
+  lastUsedAt: text('last_used_at'),
+})
+
+// Short-lived registration/authentication challenges. Kept in SQLite rather than
+// Nitro's in-memory storage so a server restart mid-ceremony fails cleanly and a
+// multi-process deployment cannot lose the challenge it is about to verify.
+export const webauthnChallenges = sqliteTable('webauthn_challenges', {
+  attemptId: text('attempt_id').primaryKey(),
+  challenge: text('challenge').notNull(),
+  expiresAt: integer('expires_at').notNull(),   // epoch ms
 })

@@ -2,9 +2,9 @@
 // __WB_MANIFEST is replaced at build time with the precache list
 
 const PRECACHE = __WB_MANIFEST || []
-const CACHE = 'daylik-v1'
+const CACHE = 'daylik-v2'
 
-// ── Install: precache app shell ───────────────────────────────────────────────
+// ── Install: precache app shell + take over immediately ──────────────────────
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) => {
@@ -12,15 +12,21 @@ self.addEventListener('install', (event) => {
       return cache.addAll(urls).catch(() => {})
     })
   )
+  // Skip waiting so the new SW activates immediately without user interaction
   self.skipWaiting()
 })
 
-// ── Activate: clear old caches ────────────────────────────────────────────────
+// ── Activate: clear old caches + claim clients + signal reload ────────────────
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
+      .then(() =>
+        // Tell all open tabs to reload so they pick up the fresh JS/CSS
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+          .then((clients) => clients.forEach((c) => c.postMessage({ type: 'SW_UPDATED' })))
+      )
   )
 })
 
@@ -69,4 +75,35 @@ self.addEventListener('notificationclick', (event) => {
 // ── Skip waiting (triggered by app after update detected) ────────────────────
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting()
+})
+
+// ── Push subscription rotation (Android/FCM rotates endpoints) ───────────────
+// Without this, a rotated endpoint silently dies: permission stays granted,
+// UI shows "enabled", but the server keeps pushing to a dead endpoint.
+function urlBase64ToUint8Array(base64) {
+  const pad = '='.repeat((4 - (base64.length % 4)) % 4)
+  const b64 = (base64 + pad).replace(/-/g, '+').replace(/_/g, '/')
+  const raw = atob(b64)
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)))
+}
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    try {
+      const res = await fetch('/api/push/vapid-key')
+      const { publicKey } = await res.json()
+      const sub = await self.registration.pushManager.subscribe({
+        userVisibleOnly:      true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      })
+      await fetch('/api/push/subscribe', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ subscription: sub.toJSON() }),
+      })
+    } catch (e) {
+      // Session may be missing in SW context — the mount re-sync in
+      // usePushNotifications will heal it on next app open.
+    }
+  })())
 })

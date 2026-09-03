@@ -1,38 +1,69 @@
-export default defineWebAuthnAuthenticateEventHandler({
-  async allowCredentials() {
-    const storage = useStorage('passkeys')
-    const creds: any[] = (await storage.getItem('credentials')) ?? []
-    return creds.map(c => ({ id: c.id }))
+import { db } from '../../db/index'
+import { users, webauthnCredentials } from '../../db/schema'
+import { eq } from 'drizzle-orm'
+import type { WebAuthnCredential } from '#auth-utils'
+
+type StoredCredential = WebAuthnCredential & { userId: string }
+
+/**
+ * Sign in with a passkey. Public by necessity — this is a login endpoint.
+ *
+ * Credentials registered here are discoverable, so the usual path sends no
+ * userName at all: the browser offers whatever passkeys it holds for this origin
+ * and `getCredential` resolves the account from the credential id. Passing a
+ * userName narrows the picker for people who typed one first.
+ */
+export default defineWebAuthnAuthenticateEventHandler<StoredCredential>({
+  ...challengeStore,
+
+  async allowCredentials(_event, userName) {
+    const user = db.select().from(users)
+      .where(eq(users.username, userName.trim().toLowerCase())).get()
+    // Unknown username: return nothing rather than throwing, so a failed sign-in
+    // looks the same whether or not the account exists.
+    if (!user) return []
+
+    return db.select().from(webauthnCredentials)
+      .where(eq(webauthnCredentials.userId, user.id)).all()
+      .map(c => ({ id: c.id, transports: JSON.parse(c.transports) }))
   },
 
-  async getCredential(event, credentialId) {
-    const storage = useStorage('passkeys')
-    const creds: any[] = (await storage.getItem('credentials')) ?? []
-    const cred = creds.find(c => c.id === credentialId)
-    if (!cred) throw createError({ statusCode: 400, message: 'Credential not found' })
-    return cred
+  async getCredential(_event, credentialId) {
+    const cred = db.select().from(webauthnCredentials)
+      .where(eq(webauthnCredentials.id, credentialId)).get()
+    if (!cred) {
+      throw createError({ statusCode: 401, message: 'Unknown passkey' })
+    }
+
+    return {
+      id:         cred.id,
+      userId:     cred.userId,
+      publicKey:  cred.publicKey,
+      counter:    cred.counter,
+      backedUp:   cred.backedUp,
+      transports: JSON.parse(cred.transports),
+    }
   },
 
   async onSuccess(event, { credential, authenticationInfo }) {
-    // Update counter to prevent replay attacks
-    const storage = useStorage('passkeys')
-    const creds: any[] = (await storage.getItem('credentials')) ?? []
-    const idx = creds.findIndex(c => c.id === credential.id)
-    if (idx !== -1) {
-      creds[idx].counter = authenticationInfo.newCounter
-      await storage.setItem('credentials', creds)
+    const user = db.select().from(users).where(eq(users.id, credential.userId)).get()
+    if (!user) {
+      // Orphaned credential — the account was deleted out from under it.
+      db.delete(webauthnCredentials).where(eq(webauthnCredentials.id, credential.id)).run()
+      throw createError({ statusCode: 401, message: 'Unknown passkey' })
     }
-    await setUserSession(event, { user: { id: 'me' }, loggedInAt: Date.now() })
-  },
 
-  async storeChallenge(event, challenge, attemptId) {
-    await useStorage().setItem(`challenge:${attemptId}`, challenge, { ttl: 60 })
-  },
+    // Signature counter is the authenticator's replay guard; persist it or a
+    // cloned credential would go unnoticed.
+    db.update(webauthnCredentials).set({
+      counter:    authenticationInfo.newCounter,
+      backedUp:   authenticationInfo.credentialBackedUp,
+      lastUsedAt: new Date().toISOString(),
+    }).where(eq(webauthnCredentials.id, credential.id)).run()
 
-  async getChallenge(event, attemptId) {
-    const challenge = await useStorage().getItem<string>(`challenge:${attemptId}`)
-    await useStorage().removeItem(`challenge:${attemptId}`)
-    if (!challenge) throw createError({ statusCode: 400, message: 'Challenge expired or not found' })
-    return challenge
+    await setUserSession(event, {
+      user: { id: user.id, username: user.username, displayName: user.displayName },
+      loggedInAt: Date.now(),
+    })
   },
 })

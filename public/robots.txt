@@ -1,0 +1,22 @@
+# Daylik — https://dayliker.com
+# Only the landing routes are public; everything else sits behind
+# authentication and renders the same SPA shell, so it is excluded to avoid
+# duplicate content.
+
+User-agent: *
+Allow: /$
+Allow: /welcome
+Disallow: /api/
+Disallow: /auth
+Disallow: /finance
+Disallow: /library
+Disallow: /people
+Disallow: /routines
+Disallow: /voice
+Disallow: /projects
+Disallow: /join/
+
+# Static build output carries hashed filenames — no crawl value.
+Disallow: /_nuxt/
+
+Sitemap: https://dayliker.com/sitemap.xml

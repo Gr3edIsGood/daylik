@@ -19,12 +19,14 @@ export default defineEventHandler(async (event) => {
       setData.notifyAt    = null  // clear legacy field when notifyTimes is explicitly written
     }
     db.update(routines).set(setData).where(and(eq(routines.id, id), eq(routines.userId, userId))).run()
+    broadcastSync(userId, 'routines')
     return { ok: true }
   }
 
   if (body._action === 'delete') {
     db.delete(routines).where(and(eq(routines.id, body.id), eq(routines.userId, userId))).run()
     db.delete(routineStreaks).where(and(eq(routineStreaks.routineId, body.id), eq(routineStreaks.userId, userId))).run()
+    broadcastSync(userId, 'routines')
     return { ok: true }
   }
 
@@ -71,5 +73,6 @@ export default defineEventHandler(async (event) => {
     updatedAt:     now,
   }
   db.insert(routines).values(row).run()
+  broadcastSync(userId, 'routines')
   return { ...row, repeatDays: body.repeatDays ?? [], notifyTimes: body.notifyTimes ?? [] }
 })

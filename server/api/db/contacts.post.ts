@@ -14,23 +14,27 @@ export default defineEventHandler(async (event) => {
       tags: JSON.stringify(data.tags ?? []),
       updatedAt: now,
     }).where(and(eq(contacts.id, id), eq(contacts.userId, userId))).run()
+    broadcastSync(userId, 'contacts')
     return { ok: true }
   }
 
   if (body._action === 'delete') {
     db.delete(contactNotes).where(and(eq(contactNotes.contactId, body.id), eq(contactNotes.userId, userId))).run()
     db.delete(contacts).where(and(eq(contacts.id, body.id), eq(contacts.userId, userId))).run()
+    broadcastSync(userId, 'contacts')
     return { ok: true }
   }
 
   if (body._action === 'add_note') {
     const note = { id: crypto.randomUUID(), userId, contactId: body.contactId, content: body.content, createdAt: now }
     db.insert(contactNotes).values(note).run()
+    broadcastSync(userId, 'contacts')
     return note
   }
 
   if (body._action === 'delete_note') {
     db.delete(contactNotes).where(and(eq(contactNotes.id, body.noteId), eq(contactNotes.userId, userId))).run()
+    broadcastSync(userId, 'contacts')
     return { ok: true }
   }
 
@@ -51,5 +55,6 @@ export default defineEventHandler(async (event) => {
     updatedAt:       now,
   }
   db.insert(contacts).values(row).run()
+  broadcastSync(userId, 'contacts')
   return { ...row, tags: body.tags ?? [], notes: [] }
 })

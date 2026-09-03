@@ -13,6 +13,17 @@ export function usePushNotifications() {
       if (!reg) return
       const sub = await reg.pushManager.getSubscription()
       isEnabled.value = !!sub
+      if (sub) {
+        // Re-sync on every app open: heals Android endpoint rotation
+        // (server upserts by endpoint) and keeps the device timezone fresh.
+        $fetch('/api/push/subscribe', {
+          method: 'POST',
+          body: {
+            subscription: sub.toJSON(),
+            tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+        }).catch(() => {})
+      }
     }
     catch (e) {
       console.warn('[push] getSubscription failed:', e)
@@ -104,7 +115,11 @@ export function usePushNotifications() {
       await withTimeout(
         $fetch('/api/push/subscribe', {
           method: 'POST',
-          body: { subscription: sub.toJSON(), taskNotifyMinsBefore },
+          body: {
+            subscription: sub.toJSON(),
+            taskNotifyMinsBefore,
+            tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
         }),
         8000,
         'save subscription',
@@ -148,14 +163,6 @@ export function usePushNotifications() {
     }
   }
 
-  async function sendTestNotification() {
-    try {
-      await $fetch('/api/push/test', { method: 'POST' })
-    }
-    catch (e: any) {
-      errorMsg.value = e?.data?.message ?? e?.message ?? 'test failed'
-    }
-  }
 
-  return { isSupported, isEnabled, isLoading, errorMsg, enable, disable, sendTestNotification }
+  return { isSupported, isEnabled, isLoading, errorMsg, enable, disable }
 }

@@ -1,10 +1,18 @@
 <script setup lang="ts">
-import { KeyRound, Lock, Eye, EyeOff, Loader2, UserPlus, LogIn } from '@lucide/vue'
+import { KeyRound, Lock, Eye, EyeOff, Loader2, UserPlus, LogIn, Fingerprint } from '@lucide/vue'
 
 definePageMeta({ layout: false })
 
 const { t, locale, setLocale } = useI18n()
 const { loggedIn, fetch: refreshSession } = useUserSession()
+
+const {
+  isSupported:     passkeySupported,
+  isSecureContext: passkeySecure,
+  errorMsg:        passkeyError,
+  signIn:          passkeySignIn,
+} = usePasskeys()
+const passkeyLoading = ref(false)
 
 const { data: status } = await useFetch('/api/auth/password-status')
 const hasUsers = computed(() => (status.value?.userCount ?? 0) > 0)
@@ -57,6 +65,28 @@ async function submit() {
   }
   finally {
     loading.value = false
+  }
+}
+
+async function signInWithPasskey() {
+  error.value = ''
+  passkeyLoading.value = true
+  try {
+    // No username: discoverable credential, the browser picks the passkey.
+    const ok = await passkeySignIn()
+    if (ok) {
+      await refreshSession()   // ← sync client session state before navigating
+      await navigateTo('/')
+      return
+    }
+    // A false result with no message means the user dismissed the OS sheet.
+    if (passkeyError.value) error.value = passkeyError.value
+  }
+  catch {
+    error.value = passkeyError.value || t('auth.passkey_failed')
+  }
+  finally {
+    passkeyLoading.value = false
   }
 }
 
@@ -165,6 +195,30 @@ if (loggedIn.value) await navigateTo('/')
 
         <!-- Error -->
         <p v-if="error" class="text-sm text-destructive text-center">{{ error }}</p>
+
+        <!-- Passkey sign-in (login only) -->
+        <template v-if="mode === 'login'">
+          <div v-if="passkeySupported" class="space-y-3">
+            <div class="flex items-center gap-3">
+              <div class="flex-1 border-t border-border" />
+              <span class="text-xs uppercase tracking-wider text-muted-foreground">{{ t('auth.passkey_or') }}</span>
+              <div class="flex-1 border-t border-border" />
+            </div>
+            <UiButton
+              variant="secondary"
+              class="w-full h-12 text-base gap-3"
+              :disabled="passkeyLoading"
+              @click="signInWithPasskey"
+            >
+              <Loader2 v-if="passkeyLoading" :size="20" class="animate-spin" />
+              <Fingerprint v-else :size="18" />
+              {{ t('auth.passkey_signin') }}
+            </UiButton>
+          </div>
+          <p v-else-if="!passkeySecure" class="text-xs text-muted-foreground text-center">
+            {{ t('auth.passkey_insecure') }}
+          </p>
+        </template>
       </div>
 
     </div>
