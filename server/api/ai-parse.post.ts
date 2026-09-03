@@ -207,9 +207,16 @@ RULES:
 - For notifyMins/notifyTimes: null means "no notification requested" — never guess`
 
 export default defineEventHandler(async (event) => {
+  await requireUserId(event)
+
   const body = await readBody<{ transcript: string; context?: ParseContext }>(event)
   if (!body?.transcript?.trim()) {
     throw createError({ statusCode: 400, message: 'transcript is required' })
+  }
+  // Bound the paid LLM call: a sane transcript is a few hundred characters, a
+  // runaway body shouldn't cost real money or parse for minutes.
+  if (body.transcript.length > 12000) {
+    throw createError({ statusCode: 413, message: 'Transcript too long' })
   }
 
   const projectNames  = body.context?.projects ?? []
