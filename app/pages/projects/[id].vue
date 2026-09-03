@@ -19,6 +19,23 @@ const isOwner     = computed(() => !project.value?.isShared)
 const canEdit     = computed(() => project.value?.sharePermission !== 'view')
 const showShare   = ref(false)
 
+// ── View mode ─────────────────────────────────────────────────────────────────
+// Flow / Trail / Board are three readings of the same tasks; the choice is a
+// personal habit, so it outlives the page.
+type ProjectView = 'flow' | 'path' | 'board'
+const VIEW_KEY = 'daylik:projectView'
+const view = ref<ProjectView>('flow')
+
+onMounted(() => {
+  const stored = localStorage.getItem(VIEW_KEY) as ProjectView | null
+  if (stored === 'flow' || stored === 'path' || stored === 'board') view.value = stored
+})
+
+function setView(next: ProjectView) {
+  view.value = next
+  localStorage.setItem(VIEW_KEY, next)
+}
+
 const STATUSES: TaskStatus[] = ['backlog', 'todo', 'in_progress', 'blocked', 'done', 'skipped']
 const filter = ref<TaskStatus | 'all'>('all')
 
@@ -170,6 +187,8 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
             </span>
           </div>
 
+          <BoardViewSwitch :model-value="view" @update:model-value="setView" />
+
           <!-- Edit + export + share -->
           <button class="db-icon-btn" @click="exportProject" :title="t('projects.export_project')">
             <Download :size="17" />
@@ -184,7 +203,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
       </div>
 
       <!-- Kanban board -->
-      <div class="db-board scrollbar-none">
+      <div v-if="view === 'board'" class="db-board scrollbar-none">
         <div
           v-for="st in STATUSES"
           :key="st"
@@ -264,6 +283,24 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           </div>
         </div>
       </div>
+
+      <div v-else class="db-alt scrollbar-none">
+        <!-- Flow / Trail — the same tasks, read as a day instead of columns -->
+        <BoardFlowView
+          v-if="project && view === 'flow'"
+          :project="project"
+          :tasks="allTasks"
+          @open-task="openTask"
+          @new-task="openNewWithStatus('todo')"
+        />
+        <BoardPathView
+          v-else-if="project"
+          :project="project"
+          :tasks="allTasks"
+          @open-task="openTask"
+          @new-task="openNewWithStatus('todo')"
+        />
+      </div>
     </div>
 
     <ModalsTaskModal
@@ -271,8 +308,8 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
       :task="selectedTask"
       :default-project-id="id"
       :default-status="newTaskStatus"
-      @close="showTaskModal = false; newTaskStatus.value = undefined"
-      @saved="showTaskModal = false; newTaskStatus.value = undefined"
+      @close="showTaskModal = false; newTaskStatus = undefined"
+      @saved="showTaskModal = false; newTaskStatus = undefined"
     />
     <ModalsProjectModal
       v-if="isOwner"
@@ -309,6 +346,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
           </button>
+          <BoardViewSwitch compact :model-value="view" @update:model-value="setView" />
           <div class="flex-1" />
           <button
             class="w-9 h-9 rounded-[11px] grid place-items-center text-muted-foreground border border-border"
@@ -363,7 +401,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
       </div>
 
       <div v-else class="px-[18px]">
-        <div class="flex gap-2 overflow-x-auto scrollbar-none py-[10px] -mx-[18px] px-[18px]">
+        <div v-if="view === 'board'" class="flex gap-2 overflow-x-auto scrollbar-none py-[10px] -mx-[18px] px-[18px]">
           <button
             class="flex-none inline-flex items-center gap-[7px] px-[13px] py-2 rounded-full text-[13px] font-semibold border transition-all whitespace-nowrap"
             :class="filter === 'all' ? 'bg-foreground text-background border-foreground' : 'bg-card text-muted-foreground border-border'"
@@ -394,7 +432,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
         </div>
 
         <button
-          v-if="canEdit"
+          v-if="canEdit && view === 'board'"
           class="w-full flex items-center justify-center gap-2 py-3 rounded-[13px] mb-3 text-[14.5px] font-semibold transition-colors"
           style="background: var(--d-accent-soft); color: var(--primary)"
           @click="openNew()"
@@ -402,14 +440,14 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           <Plus :size="18" /> {{ t('today.add_task') }}
         </button>
 
-        <div v-if="!displayedTasks.length" class="text-center py-12 animate-[fade-in_.4s_both]">
+        <div v-if="view === 'board' && !displayedTasks.length" class="text-center py-12 animate-[fade-in_.4s_both]">
           <p class="text-4xl mb-3">{{ project.icon }}</p>
           <p class="font-bold mb-1">{{ t('projects.empty_projects') }}</p>
           <p class="text-sm text-muted-foreground mb-4">{{ t('projects.empty_hint_project') }}</p>
           <UiButton v-if="canEdit" @click="openNew()"><Plus :size="14" class="mr-1" />{{ t('today.add_task') }}</UiButton>
         </div>
 
-        <div class="flex flex-col gap-2 pb-4">
+        <div v-if="view === 'board'" class="flex flex-col gap-2 pb-4">
           <div
             v-for="task in displayedTasks" :key="task.id"
             class="flex items-center gap-3 px-[14px] py-[13px] bg-card rounded-[15px] border border-border cursor-pointer transition-all"
@@ -453,14 +491,32 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
             </svg>
           </div>
         </div>
+
+        <BoardFlowView
+          v-if="view === 'flow'"
+          class="pb-4"
+          :project="project"
+          :tasks="allTasks"
+          @open-task="openTask"
+          @new-task="openNewWithStatus('todo')"
+        />
+        <BoardPathView
+          v-else-if="view === 'path'"
+          class="pb-4"
+          :project="project"
+          :tasks="allTasks"
+          @open-task="openTask"
+          @new-task="openNewWithStatus('todo')"
+        />
       </div>
 
       <ModalsTaskModal
         :show="showTaskModal"
         :task="selectedTask"
         :default-project-id="id"
-        @close="showTaskModal = false"
-        @saved="showTaskModal = false"
+        :default-status="newTaskStatus"
+        @close="showTaskModal = false; newTaskStatus = undefined"
+        @saved="showTaskModal = false; newTaskStatus = undefined"
       />
       <ModalsProjectModal
         v-if="isOwner"
@@ -511,6 +567,13 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
   display: flex; gap: 14px;
   padding: 18px 32px 26px;
   align-items: stretch;
+}
+
+/* Flow / Trail scroll area — a single centred column instead of columns */
+.db-alt {
+  flex: 1; min-height: 0;
+  overflow-y: auto;
+  padding: 18px 32px 26px;
 }
 
 .db-col {
