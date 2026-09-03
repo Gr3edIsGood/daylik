@@ -134,7 +134,13 @@ function stoneStyle(task: Task, current: boolean) {
         </div>
 
         <!-- stone -->
-        <button class="pt-stone" :style="stoneStyle(task, i === currentIdx)" :title="task.title" @click="openMove(task)">
+        <button
+          class="pt-stone"
+          :style="stoneStyle(task, i === currentIdx)"
+          :title="task.title"
+          :disabled="!props.canEdit"
+          @click="openMove(task)"
+        >
           <Check v-if="task.status === 'done'" :size="14" :stroke-width="3" />
           <X v-else-if="task.status === 'skipped'" :size="14" :stroke-width="3" />
           <span v-else-if="i === currentIdx" class="text-[17px] leading-none">{{ props.project.icon }}</span>

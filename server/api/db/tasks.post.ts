@@ -52,28 +52,56 @@ export default defineEventHandler(async (event) => {
     return { ok: true }
   }
 
-  // ── UPDATE — task creator OR project owner ────────────────────────────────
+  // ── UPDATE — creator, owner, or a shared user with 'edit' permission ──────
   if (body._action === 'update') {
     const task = db.select({ userId: tasks.userId, projectId: tasks.projectId })
       .from(tasks).where(eq(tasks.id, body.id)).get()
     if (!task) throw createError({ statusCode: 404 })
 
     const perm = getProjectPermission(userId, task.projectId)
-    if (task.userId !== userId && perm !== 'owner') {
-      throw createError({ statusCode: 403, message: 'Only the task creator or project owner can edit it' })
+    if (!perm) throw createError({ statusCode: 403, message: 'No access to this project' })
+    // View-only is read-only for everyone — even the task's author when their
+    // share permission was later downgraded. Updating must fail for them too.
+    if (perm === 'view') {
+      throw createError({ statusCode: 403, message: 'View-only access' })
     }
 
-    const { id, _action, ...data } = body
+    // Writable fields are whitelisted rather than spread from the body:
+    // `userId` must never be client-settable, and an unknown key would blow
+    // up Drizzle's set() builder at runtime.
+    const WRITABLE = ['title', 'description', 'status', 'priority', 'dueDate', 'dueTime', 'labels', 'notifyTimes', 'recurrence'] as const
+    const { id, _action, projectId, ...rest } = body
+    const data: Record<string, unknown> = {}
+    for (const k of WRITABLE) {
+      if (rest[k] !== undefined) data[k] = rest[k]
+    }
+
+    // Moving a task is owner/author-only, and the target project must be
+    // reachable — an editor must not shuttle someone else's task out of a
+    // project they merely edit.
+    if (projectId !== undefined && String(projectId) !== task.projectId) {
+      if (task.userId !== userId && perm !== 'owner') {
+        throw createError({ statusCode: 403, message: 'Only the task creator or project owner can move it' })
+      }
+      const targetPerm = getProjectPermission(userId, String(projectId))
+      if (!targetPerm || targetPerm === 'view') {
+        throw createError({ statusCode: 403, message: 'No access to the target project' })
+      }
+      data.projectId = String(projectId)
+    }
+
     db.update(tasks).set({
       ...data,
-      labels:      JSON.stringify(data.labels ?? []),
+      labels:      data.labels !== undefined ? JSON.stringify(data.labels) : undefined,
       notifyTimes: data.notifyTimes !== undefined
-        ? (data.notifyTimes?.length ? JSON.stringify(data.notifyTimes) : null)
+        ? (Array.isArray(data.notifyTimes) && data.notifyTimes.length ? JSON.stringify(data.notifyTimes) : null)
         : undefined,
       updatedAt: now,
     }).where(eq(tasks.id, id)).run()
 
-    for (const uid of getProjectUserIds(task.projectId)) broadcastSync(uid, 'tasks')
+    for (const uid of new Set([...getProjectUserIds(data.projectId ?? task.projectId), ...getProjectUserIds(task.projectId)])) {
+      broadcastSync(uid, 'tasks')
+    }
     return { ok: true }
   }
 

@@ -3,10 +3,12 @@ const props = withDefaults(defineProps<{
   done?: boolean
   size?: number
   color?: string
+  disabled?: boolean
 }>(), {
   done: false,
   size: 24,
   color: 'var(--primary)',
+  disabled: false,
 })
 
 const emit = defineEmits<{ toggle: [] }>()
@@ -14,6 +16,7 @@ const bounce = ref(false)
 
 function onClick(e: MouseEvent) {
   e.stopPropagation()
+  if (props.disabled) return
   bounce.value = true
   emit('toggle')
 }
@@ -22,6 +25,7 @@ function onClick(e: MouseEvent) {
 <template>
   <button
     aria-label="toggle done"
+    :disabled="props.disabled"
     :style="{
       width: size + 'px',
       height: size + 'px',

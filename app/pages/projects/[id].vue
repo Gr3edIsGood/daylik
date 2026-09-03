@@ -458,6 +458,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
             <UiCheckCircleBtn
               :done="task.status === 'done'"
               :color="project?.color || 'var(--primary)'"
+              :disabled="!canEdit"
               @toggle="canEdit && tasksStore.updateStatus(task.id, task.status === 'done' ? 'todo' : 'done')"
             />
             <div class="flex-1 min-w-0">

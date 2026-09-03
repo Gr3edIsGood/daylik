@@ -186,6 +186,7 @@ function advanceTask(task: Task, status: TaskStatus) {
           :done="row.task.status === 'done'"
           :size="row.big ? 30 : 24"
           :color="props.project.color"
+          :disabled="!props.canEdit"
           @toggle="toggleDone(row.task)"
         />
 

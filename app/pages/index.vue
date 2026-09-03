@@ -45,7 +45,10 @@ const doneTodayTasks = computed(() =>
 )
 
 // ── Progress ──────────────────────────────────────────────────────────────────
-const rDone     = computed(() => completedRoutineIds.value.size)
+// Completion only counts toward progress when the routine is still active
+// today: a routine that was turned off mid-day keeps its row in the
+// completed-today set, and counting it would push completed/(pct) past total.
+const rDone     = computed(() => todayRoutines.value.filter(r => completedRoutineIds.value.has(r.id)).length)
 const rTotal    = computed(() => todayRoutines.value.length)
 const tDone     = computed(() => doneTodayTasks.value.length)
 const tOpen     = computed(() => todayTasks.value.length)
@@ -236,6 +239,7 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
                   :done="task.status === 'done'"
                   :color="projectColorHex(task)"
                   :size="22"
+                  :disabled="!canToggleTask(task)"
                   @toggle="markTaskDone(task)"
                 />
                 <div style="flex: 1; min-width: 0;">
@@ -472,6 +476,7 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
           <UiCheckCircleBtn
             :done="task.status === 'done'"
             :color="projectColorHex(task)"
+            :disabled="!canToggleTask(task)"
             @toggle="markTaskDone(task)"
           />
           <div class="flex-1 min-w-0">
