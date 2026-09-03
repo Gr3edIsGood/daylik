@@ -236,7 +236,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
               :key="task.id"
               class="db-card"
               :style="drag.id === task.id ? 'opacity: 0.4;' : ''"
-              draggable="true"
+              :draggable="canEdit"
               @dragstart="onDragStart($event, task)"
               @dragend="onDragEnd"
               @click="openTask(task)"
@@ -290,6 +290,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           v-if="project && view === 'flow'"
           :project="project"
           :tasks="allTasks"
+          :can-edit="canEdit"
           @open-task="openTask"
           @new-task="openNewWithStatus('todo')"
         />
@@ -297,6 +298,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           v-else-if="project"
           :project="project"
           :tasks="allTasks"
+          :can-edit="canEdit"
           @open-task="openTask"
           @new-task="openNewWithStatus('todo')"
         />
@@ -456,7 +458,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
             <UiCheckCircleBtn
               :done="task.status === 'done'"
               :color="project?.color || 'var(--primary)'"
-              @toggle="tasksStore.updateStatus(task.id, task.status === 'done' ? 'todo' : 'done')"
+              @toggle="canEdit && tasksStore.updateStatus(task.id, task.status === 'done' ? 'todo' : 'done')"
             />
             <div class="flex-1 min-w-0">
               <div
@@ -497,6 +499,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           class="pb-4"
           :project="project"
           :tasks="allTasks"
+          :can-edit="canEdit"
           @open-task="openTask"
           @new-task="openNewWithStatus('todo')"
         />
@@ -505,6 +508,7 @@ const STATUS_META: Record<string, { label: string; bg: string; fg: string }> = {
           class="pb-4"
           :project="project"
           :tasks="allTasks"
+          :can-edit="canEdit"
           @open-task="openTask"
           @new-task="openNewWithStatus('todo')"
         />

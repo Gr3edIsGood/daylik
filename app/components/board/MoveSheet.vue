@@ -3,7 +3,9 @@ import { Sparkles, ArrowRight, Clock, Inbox, Check, X, Pencil } from '@lucide/vu
 import { useTasksStore } from '~/stores/tasks'
 import type { Task, TaskStatus } from '~/types'
 
-const props = defineProps<{ task: Task | null }>()
+const props = withDefaults(defineProps<{ task: Task | null; canEdit?: boolean }>(), {
+  canEdit: true,
+})
 const emit  = defineEmits<{ close: []; openTask: [task: Task] }>()
 
 const { t }  = useI18n()
@@ -31,6 +33,7 @@ const hint = computed(() => shown.value
   : '')
 
 async function move(status: TaskStatus) {
+  if (!props.canEdit) return
   const task = shown.value
   if (!task) return
   emit('close')
@@ -50,7 +53,7 @@ function openDetails() {
 </script>
 
 <template>
-  <UiModal :show="!!props.task" :title="shown?.title ?? t('board.move.title')" @close="emit('close')">
+  <UiModal :show="!!props.task && props.canEdit" :title="shown?.title ?? t('board.move.title')" @close="emit('close')">
     <div class="text-[13px] text-muted-foreground -mt-1 mb-3.5">{{ hint }}</div>
 
     <div class="flex flex-col gap-2 pb-2">

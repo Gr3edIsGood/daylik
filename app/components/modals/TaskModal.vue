@@ -10,6 +10,15 @@ const tasksStore    = useTasksStore()
 const projectsStore = useProjectsStore()
 const { t } = useI18n()
 
+// Tasks from projects shared with view-only permission are read-only here:
+// the server would reject every mutation with a 403, so the form degrades
+// into a summary instead of offering edits that are doomed to fail.
+const readOnly = computed(() => {
+  if (!props.task) return false
+  const p = projectsStore.byId(props.task.projectId)
+  return !!p?.isShared && p?.sharePermission === 'view'
+})
+
 const NOTIFY_OPTIONS = [5, 10, 15, 30, 60, 120]
 function minsLabel(m: number): string {
   if (m < 60) return `${m} min`
@@ -83,6 +92,7 @@ const PRIORITY_OPTIONS: PrioOpt[] = [
 ]
 
 async function save() {
+  if (readOnly.value) return
   if (!form.title.trim()) return
   const labels = form.labels.split(',').map((l) => l.trim()).filter(Boolean)
   let saved: Task
@@ -114,7 +124,29 @@ async function deleteTask() {
 
 <template>
   <UiModal :title="task ? t('task.edit') : t('task.new')" :show="show" @close="emit('close')">
-    <div class="space-y-4">
+    <!-- View-only shared project: show the task as a summary, no editing -->
+    <div v-if="readOnly" class="space-y-4">
+      <div class="space-y-3">
+        <p class="text-[15px] font-bold">{{ form.title }}</p>
+        <p v-if="form.description" class="text-sm text-muted-foreground leading-relaxed">{{ form.description }}</p>
+        <div class="flex flex-wrap gap-1.5">
+          <span class="inline-flex items-center gap-1.5 h-7 rounded-full px-3 text-xs font-medium bg-secondary">
+            <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background: var(--primary)" />
+            {{ t(`task.statuses.${form.status}`) }}
+          </span>
+          <span v-if="form.priority !== 'medium'" class="inline-flex items-center h-7 rounded-full px-3 text-xs font-medium bg-secondary">
+            {{ t(`task.priorities.${form.priority}`) }}
+          </span>
+          <span v-if="form.dueDate" class="inline-flex items-center h-7 rounded-full px-3 text-xs font-medium bg-secondary">
+            {{ form.dueDate }}<template v-if="form.dueTime"> · {{ form.dueTime }}</template>
+          </span>
+          <span v-if="form.labels" class="inline-flex items-center h-7 rounded-full px-3 text-xs font-medium bg-secondary">
+            {{ form.labels.split(',').filter(Boolean).map((l) => l.trim()).join(', ') }}
+          </span>
+        </div>
+      </div>
+    </div>
+    <div v-else class="space-y-4">
 
       <!-- Title -->
       <UiInput
@@ -283,7 +315,7 @@ async function deleteTask() {
     </div>
 
     <template #footer>
-      <div class="flex items-center gap-2">
+      <div v-if="!readOnly" class="flex items-center gap-2">
         <UiButton
           v-if="task"
           variant="ghost"
@@ -300,6 +332,9 @@ async function deleteTask() {
           {{ task ? t('common.save') : t('task.add') }}
         </UiButton>
       </div>
+      <UiButton v-else variant="outline" size="sm" class="flex-1 h-10" @click="emit('close')">
+        {{ t('common.close') }}
+      </UiButton>
     </template>
   </UiModal>
 </template>

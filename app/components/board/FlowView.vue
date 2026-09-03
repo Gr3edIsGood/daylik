@@ -3,7 +3,9 @@ import { Plus, Clock, Flag, MoreHorizontal, ChevronDown, Sparkles, Check } from 
 import { useTasksStore } from '~/stores/tasks'
 import type { Project, Task, TaskStatus } from '~/types'
 
-const props = defineProps<{ project: Project; tasks: Task[] }>()
+const props = withDefaults(defineProps<{ project: Project; tasks: Task[]; canEdit?: boolean }>(), {
+  canEdit: true,
+})
 const emit  = defineEmits<{ openTask: [task: Task]; newTask: [] }>()
 
 const { t } = useI18n()
@@ -89,7 +91,12 @@ function taskOverdue(task: Task) {
 }
 
 function toggleDone(task: Task) {
+  if (!props.canEdit) return
   store.updateStatus(task.id, task.status === 'done' ? 'todo' : 'done')
+}
+function advanceTask(task: Task, status: TaskStatus) {
+  if (!props.canEdit) return
+  store.updateStatus(task.id, status)
 }
 </script>
 
@@ -109,11 +116,11 @@ function toggleDone(task: Task) {
       <div v-else-if="row.k === 'pick'" class="fl-panel">
         <div class="text-[13.5px] text-muted-foreground mb-2.5">{{ t('board.flow.pick_hint') }}</div>
         <div class="text-[18px] font-bold tracking-tight leading-snug">{{ row.task.title }}</div>
-        <div class="flex flex-wrap gap-2.5 mt-4">
-          <UiButton size="sm" @click="store.updateStatus(row.task.id, 'in_progress')">
+        <div v-if="props.canEdit" class="flex flex-wrap gap-2.5 mt-4">
+          <UiButton size="sm" @click="advanceTask(row.task, 'in_progress')">
             <Sparkles :size="15" /> {{ t('board.act.take_now') }}
           </UiButton>
-          <UiButton size="sm" variant="ghost" @click="store.updateStatus(row.task.id, 'done')">
+          <UiButton size="sm" variant="ghost" @click="advanceTask(row.task, 'done')">
             <Check :size="15" /> {{ t('board.act.finish') }}
           </UiButton>
         </div>
@@ -124,7 +131,7 @@ function toggleDone(task: Task) {
         <div class="text-4xl mb-2">{{ props.project.icon }}</div>
         <div class="text-[15.5px] font-bold mb-1.5">{{ t('board.flow.calm_title') }}</div>
         <div class="text-[13.5px] text-muted-foreground leading-relaxed mb-3.5">{{ t('board.flow.calm_body') }}</div>
-        <UiButton size="sm" variant="secondary" @click="emit('newTask')">
+        <UiButton v-if="props.canEdit" size="sm" variant="secondary" @click="emit('newTask')">
           <Plus :size="15" /> {{ t('today.add_task') }}
         </UiButton>
       </div>
@@ -134,7 +141,7 @@ function toggleDone(task: Task) {
         <span class="text-sm font-bold">{{ t('board.flow.next') }}</span>
         <span class="text-[13px] font-semibold text-muted-foreground">{{ next.length }}</span>
         <div class="flex-1" />
-        <button class="fl-add" @click="emit('newTask')">
+        <button v-if="props.canEdit" class="fl-add" @click="emit('newTask')">
           <Plus :size="15" :stroke-width="2.4" /> {{ t('common.add') }}
         </button>
       </div>
@@ -210,7 +217,7 @@ function toggleDone(task: Task) {
           </div>
         </div>
 
-        <button class="fl-more" :title="t('board.move.title')" @click.stop="moving = row.task">
+        <button v-if="props.canEdit" class="fl-more" :title="t('board.move.title')" @click.stop="moving = row.task">
           <MoreHorizontal :size="18" />
         </button>
       </div>
@@ -219,6 +226,7 @@ function toggleDone(task: Task) {
     <div class="h-7" />
 
     <BoardMoveSheet
+      :can-edit="props.canEdit"
       :task="moving"
       @close="moving = null"
       @open-task="emit('openTask', $event)"

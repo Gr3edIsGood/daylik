@@ -52,6 +52,9 @@ const tOpen     = computed(() => todayTasks.value.length)
 const total     = computed(() => rTotal.value + tOpen.value + tDone.value)
 const completed = computed(() => rDone.value + tDone.value)
 const pct       = computed(() => total.value ? Math.round((completed.value / total.value) * 100) : 0)
+// completedToday may outlive today's routine list (deleted/skipped routine),
+// so the remaining count must never go negative.
+const rLeft     = computed(() => Math.max(0, rTotal.value - rDone.value))
 
 // Overdue (for desktop stat)
 const overdueCount = computed(() =>
@@ -108,7 +111,12 @@ function timeLabel(time?: string) {
   return t(`routine.times.${time}` as any) || time
 }
 
+function canToggleTask(task: Task) {
+  const p = projectFor(task)
+  return !(p?.isShared && p?.sharePermission === 'view')
+}
 function markTaskDone(task: Task) {
+  if (!canToggleTask(task)) return
   tasksStore.updateStatus(task.id, task.status === 'done' ? 'todo' : 'done')
 }
 
@@ -162,8 +170,8 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
             <div style="font-size: 14.5px; color: var(--muted-foreground); margin-bottom: 16px;">
               <template v-if="total">
                 {{ t('today.momentum', { done: completed, total }) }}
-                <template v-if="rTotal - rDone > 0 || tOpen > 0">
-                  · {{ t('today.remaining', { routines: rTotal - rDone, tasks: tOpen }) }}
+                <template v-if="rLeft > 0 || tOpen > 0">
+                  · {{ t('today.remaining', { routines: rLeft, tasks: tOpen }) }}
                 </template>
               </template>
               <template v-else>
@@ -173,7 +181,7 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
             <!-- 3 mini stats -->
             <div style="display: flex; gap: 12px;">
               <div class="d-stat">
-                <div class="d-stat-value">{{ rTotal - rDone }}</div>
+                <div class="d-stat-value">{{ rLeft }}</div>
                 <div class="d-stat-label">{{ t('stat.routinesLeft') }}</div>
               </div>
               <div class="d-stat">
@@ -344,8 +352,8 @@ function openTask(task: Task) { selectedTask.value = task; showTaskModal.value =
           <div class="text-[13.5px] text-muted-foreground leading-[1.45]">
             <template v-if="total">
               {{ t('today.momentum', { done: completed, total }) }}
-              <template v-if="rTotal - rDone > 0 || tOpen > 0">
-                · {{ t('today.remaining', { routines: rTotal - rDone, tasks: tOpen }) }}
+              <template v-if="rLeft > 0 || tOpen > 0">
+                · {{ t('today.remaining', { routines: rLeft, tasks: tOpen }) }}
               </template>
             </template>
             <template v-else>

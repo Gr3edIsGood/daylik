@@ -3,7 +3,9 @@ import { Plus, Check, X } from '@lucide/vue'
 import { useTasksStore } from '~/stores/tasks'
 import type { Project, Task, TaskStatus } from '~/types'
 
-const props = defineProps<{ project: Project; tasks: Task[] }>()
+const props = withDefaults(defineProps<{ project: Project; tasks: Task[]; canEdit?: boolean }>(), {
+  canEdit: true,
+})
 const emit  = defineEmits<{ openTask: [task: Task]; newTask: [] }>()
 
 const { t } = useI18n()
@@ -40,6 +42,12 @@ function dueLabel(task: Task) {
   if (!task.dueDate) return null
   return isToday(task.dueDate) ? t('common.today') : formatShort(task.dueDate)
 }
+function finish(task: Task) {
+  if (props.canEdit) store.updateStatus(task.id, 'done')
+}
+function openMove(task: Task) {
+  if (props.canEdit) moving.value = task
+}
 
 function stoneStyle(task: Task, current: boolean) {
   const color = props.project.color
@@ -61,7 +69,7 @@ function stoneStyle(task: Task, current: boolean) {
     <div class="text-4xl mb-3">{{ props.project.icon }}</div>
     <div class="text-base font-bold mb-1.5">{{ t('board.path.empty_title') }}</div>
     <div class="text-[13.5px] text-muted-foreground leading-relaxed mb-4">{{ t('board.path.empty_body') }}</div>
-    <UiButton @click="emit('newTask')">
+    <UiButton v-if="props.canEdit" @click="emit('newTask')">
       <Plus :size="15" /> {{ t('today.add_task') }}
     </UiButton>
   </div>
@@ -111,14 +119,14 @@ function stoneStyle(task: Task, current: boolean) {
             </div>
 
             <div
-              v-if="i === currentIdx"
+              v-if="i === currentIdx && props.canEdit"
               class="flex gap-2 mt-3"
               :class="i % 2 === 0 ? 'justify-end' : 'justify-start'"
             >
-              <UiButton size="sm" @click.stop="store.updateStatus(task.id, 'done')">
+              <UiButton size="sm" @click.stop="finish(task)">
                 <Check :size="15" /> {{ t('board.act.finish') }}
               </UiButton>
-              <UiButton size="sm" variant="ghost" @click.stop="moving = task">
+              <UiButton size="sm" variant="ghost" @click.stop="openMove(task)">
                 {{ t('board.path.move_step') }}
               </UiButton>
             </div>
@@ -126,7 +134,7 @@ function stoneStyle(task: Task, current: boolean) {
         </div>
 
         <!-- stone -->
-        <button class="pt-stone" :style="stoneStyle(task, i === currentIdx)" :title="task.title" @click="moving = task">
+        <button class="pt-stone" :style="stoneStyle(task, i === currentIdx)" :title="task.title" @click="openMove(task)">
           <Check v-if="task.status === 'done'" :size="14" :stroke-width="3" />
           <X v-else-if="task.status === 'skipped'" :size="14" :stroke-width="3" />
           <span v-else-if="i === currentIdx" class="text-[17px] leading-none">{{ props.project.icon }}</span>
@@ -138,7 +146,7 @@ function stoneStyle(task: Task, current: boolean) {
 
       <!-- end of trail -->
       <div class="flex justify-center pt-2.5">
-        <button class="pt-add" @click="emit('newTask')">
+        <button v-if="props.canEdit" class="pt-add" @click="emit('newTask')">
           <Plus :size="15" :stroke-width="2.4" /> {{ t('board.path.add_step') }}
         </button>
       </div>
@@ -147,6 +155,7 @@ function stoneStyle(task: Task, current: boolean) {
     <div class="h-7" />
 
     <BoardMoveSheet
+      :can-edit="props.canEdit"
       :task="moving"
       @close="moving = null"
       @open-task="emit('openTask', $event)"
