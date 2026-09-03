@@ -1,3 +1,8 @@
+// Routes a visitor without a session is allowed to see: the public marketing
+// landing (the only crawlable route, see public/robots.txt) and the sign-in
+// page. A logged-in user has no business on either, so both redirect home.
+const PUBLIC_ROUTES = ['/welcome', '/auth']
+
 export default defineNuxtRouteMiddleware(async (to) => {
   const { loggedIn, fetch: refreshSession } = useUserSession()
 
@@ -8,12 +13,15 @@ export default defineNuxtRouteMiddleware(async (to) => {
     await refreshSession()
   }
 
-  if (!loggedIn.value && to.path !== '/auth') {
-    return navigateTo('/auth')
+  if (!loggedIn.value) {
+    if (PUBLIC_ROUTES.includes(to.path)) return
+    // The app root is the one private route worth marketing: send anonymous
+    // visitors to the pitch rather than to a bare login form.
+    return navigateTo(to.path === '/' ? '/welcome' : '/auth')
   }
 
-  // Already logged in → skip the auth page
-  if (loggedIn.value && to.path === '/auth') {
+  // Already logged in → skip the public pages
+  if (PUBLIC_ROUTES.includes(to.path)) {
     return navigateTo('/')
   }
 })
