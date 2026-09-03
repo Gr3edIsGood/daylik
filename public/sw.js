@@ -2,7 +2,7 @@
 // __WB_MANIFEST is replaced at build time with the precache list
 
 const PRECACHE = __WB_MANIFEST || []
-const CACHE = 'daylik-v1'
+const CACHE = 'daylik-v2'
 
 // ── Install: precache app shell + take over immediately ──────────────────────
 self.addEventListener('install', (event) => {
