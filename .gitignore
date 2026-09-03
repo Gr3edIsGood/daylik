@@ -20,7 +20,11 @@ node_modules
 
 # DB dumps
 daylik-dump.db*
+daylik-fresh.db*
 db-backup-*/
+
+# TLS material for the container-side nginx (never commit private keys)
+nginx/certs/
 
 # Misc
 .DS_Store

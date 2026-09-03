@@ -1,4 +1,8 @@
 {
+  "seo": {
+    "title": "Daylik — personal productivity",
+    "description": "Daily routines with streaks, tasks and projects, a people CRM, a reading library and voice capture. Installable, works offline."
+  },
   "nav": {
     "today": "Today",
     "projects": "Projects",

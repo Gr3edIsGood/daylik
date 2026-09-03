@@ -1,5 +1,33 @@
 import tailwindcss from '@tailwindcss/vite'
 
+// ─── SEO constants ───────────────────────────────────────────────────────────
+// The app is a client-rendered SPA (ssr: false), so crawlers only ever see the
+// static shell that Nuxt bakes at build time. Everything below therefore lives
+// in `app.head` (baked into index.html) rather than in a runtime composable.
+const SITE_URL   = 'https://dayliker.com'
+const SITE_NAME  = 'Daylik'
+const SITE_TITLE = 'Daylik — personal productivity: routines, tasks, projects, people'
+const SITE_DESC  = 'Daylik is a personal productivity app: daily routines with streaks, tasks and projects, a people CRM, a reading library and voice capture. Installable PWA that works offline.'
+const OG_IMAGE   = `${SITE_URL}/og-image.png`
+
+// Authenticated surfaces. The SPA shell is byte-identical for every route, so
+// letting crawlers index them would only create duplicate content.
+const PRIVATE_ROUTES = [
+  '/auth',
+  '/finance',
+  '/people',
+  '/library',
+  '/routines',
+  '/voice',
+  '/projects/**',
+  '/join/**',
+  '/api/**',
+]
+
+const noindexHeaders = Object.fromEntries(
+  PRIVATE_ROUTES.map(route => [route, { headers: { 'X-Robots-Tag': 'noindex, nofollow' } }]),
+)
+
 export default defineNuxtConfig({
   ssr: false,
 
@@ -7,19 +35,78 @@ export default defineNuxtConfig({
 
   app: {
     head: {
+      htmlAttrs: { lang: 'en' },
+      title: SITE_TITLE,
       link: [
+        { rel: 'canonical', href: `${SITE_URL}/` },
         { rel: 'manifest', href: '/manifest.webmanifest' },
+        { rel: 'icon', type: 'image/svg+xml', href: '/icons/icon.svg' },
+        { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/icons/icon-192.png' },
         { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap' },
       ],
       meta: [
+        { name: 'description', content: SITE_DESC },
+        { name: 'robots', content: 'index, follow, max-image-preview:large, max-snippet:-1' },
+        { name: 'color-scheme', content: 'light dark' },
+        { name: 'format-detection', content: 'telephone=no' },
+        { name: 'author', content: SITE_NAME },
+
         { name: 'theme-color', content: '#5B5BD6' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
         { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
-        { name: 'apple-mobile-web-app-title', content: 'Daylik' },
+        { name: 'apple-mobile-web-app-title', content: SITE_NAME },
         { name: 'mobile-web-app-capable', content: 'yes' },
+        { name: 'application-name', content: SITE_NAME },
+
+        // Open Graph
+        { property: 'og:type', content: 'website' },
+        { property: 'og:site_name', content: SITE_NAME },
+        { property: 'og:url', content: `${SITE_URL}/` },
+        { property: 'og:title', content: SITE_TITLE },
+        { property: 'og:description', content: SITE_DESC },
+        { property: 'og:image', content: OG_IMAGE },
+        { property: 'og:image:type', content: 'image/png' },
+        { property: 'og:image:width', content: '1200' },
+        { property: 'og:image:height', content: '630' },
+        { property: 'og:image:alt', content: `${SITE_NAME} — personal productivity app` },
+        { property: 'og:locale', content: 'en_US' },
+        { property: 'og:locale:alternate', content: 'ru_RU' },
+
+        // Twitter / X
+        { name: 'twitter:card', content: 'summary_large_image' },
+        { name: 'twitter:title', content: SITE_TITLE },
+        { name: 'twitter:description', content: SITE_DESC },
+        { name: 'twitter:image', content: OG_IMAGE },
+        { name: 'twitter:image:alt', content: `${SITE_NAME} — personal productivity app` },
+      ],
+      script: [
+        {
+          type: 'application/ld+json',
+          innerHTML: JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'SoftwareApplication',
+            name: SITE_NAME,
+            url: `${SITE_URL}/`,
+            description: SITE_DESC,
+            applicationCategory: 'ProductivityApplication',
+            operatingSystem: 'Web, iOS, Android',
+            inLanguage: ['en', 'ru'],
+            image: OG_IMAGE,
+            offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+            featureList: [
+              'Daily routines with streaks',
+              'Tasks and projects',
+              'People CRM with contact notes',
+              'Reading library',
+              'Voice capture',
+              'Expense tracking',
+              'Offline-capable PWA',
+            ],
+          }),
+        },
       ],
     },
   },
@@ -69,6 +156,10 @@ export default defineNuxtConfig({
     routeRules: {
       // Service worker must never be cached — Cloudflare or any CDN
       '/sw.js': { headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' } },
+      // Crawl directives are cheap to re-fetch but should not go stale for long.
+      '/robots.txt': { headers: { 'Cache-Control': 'public, max-age=3600' } },
+      '/sitemap.xml': { headers: { 'Cache-Control': 'public, max-age=3600' } },
+      ...noindexHeaders,
     },
   },
 
@@ -91,13 +182,18 @@ export default defineNuxtConfig({
     srcDir: '../public',
     filename: 'sw.js',
     manifest: {
+      id: '/',
       name: 'Daylik',
       short_name: 'Daylik',
       description: 'Personal productivity — routines, tasks, projects, people.',
+      lang: 'en',
+      dir: 'ltr',
+      categories: ['productivity', 'lifestyle', 'utilities'],
       theme_color: '#5B5BD6',
       background_color: '#f8f9fb',
       display: 'standalone',
       orientation: 'portrait',
+      scope: '/',
       start_url: '/',
       icons: [
         { src: '/icons/icon-192.png',  sizes: '192x192',  type: 'image/png', purpose: 'any' },

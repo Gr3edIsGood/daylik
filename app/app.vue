@@ -1,16 +1,19 @@
 <script setup lang="ts">
+const { t, locale } = useI18n()
+
+// Crawler-facing tags are baked into the static shell (nuxt.config `app.head`)
+// because this app is client-rendered. The only thing worth doing at runtime is
+// keeping the user-visible title/description in sync with the active locale.
 useHead({
-  link: [
-    { rel: 'manifest', href: '/manifest.webmanifest' },
-    { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' },
-  ],
-  meta: [
-    { name: 'theme-color', content: '#5B5BD6' },
-    { name: 'apple-mobile-web-app-capable', content: 'yes' },
-    { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
-    { name: 'apple-mobile-web-app-title', content: 'Daylik' },
-    { name: 'mobile-web-app-capable', content: 'yes' },
-  ],
+  htmlAttrs: { lang: () => locale.value },
+})
+
+useSeoMeta({
+  title:         () => t('seo.title'),
+  description:   () => t('seo.description'),
+  ogTitle:       () => t('seo.title'),
+  ogDescription: () => t('seo.description'),
+  ogLocale:      () => (locale.value === 'ru' ? 'ru_RU' : 'en_US'),
 })
 </script>
 
