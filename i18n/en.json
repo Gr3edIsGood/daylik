@@ -108,6 +108,7 @@
     "newRoutine": "New routine"
   },
   "common": {
+    "close": "Close",
     "add": "Add",
     "save": "Save",
     "cancel": "Cancel",
