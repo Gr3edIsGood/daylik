@@ -19,6 +19,13 @@ const readOnly = computed(() => {
   return !!p?.isShared && p?.sharePermission === 'view'
 })
 
+// The server only lets the task's creator or the project owner delete it —
+// a shared editor of someone else's task would hit a 403, so hide the
+// button unless this user is actually allowed to.
+const canDelete = computed(() =>
+  !!props.task && (!!props.task.createdByMe || !projectsStore.byId(props.task.projectId)?.isShared),
+)
+
 const NOTIFY_OPTIONS = [5, 10, 15, 30, 60, 120]
 function minsLabel(m: number): string {
   if (m < 60) return `${m} min`
@@ -317,7 +324,7 @@ async function deleteTask() {
     <template #footer>
       <div v-if="!readOnly" class="flex items-center gap-2">
         <UiButton
-          v-if="task"
+          v-if="task && canDelete"
           variant="ghost"
           size="sm"
           class="text-destructive hover:text-destructive hover:bg-destructive/10"
