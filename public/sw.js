@@ -1,8 +1,8 @@
 // Custom service worker — injected by @vite-pwa/nuxt (injectManifest strategy)
-// __WB_MANIFEST is replaced at build time with the precache list
+// The precache injection point below is replaced at build time with the precache list
 
 const PRECACHE = __WB_MANIFEST || []
-const CACHE = 'daylik-v2'
+const CACHE = 'daylik-v4'
 
 // ── Install: precache app shell + take over immediately ──────────────────────
 self.addEventListener('install', (event) => {

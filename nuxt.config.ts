@@ -179,8 +179,6 @@ export default defineNuxtConfig({
 
   pwa: {
     strategies: 'injectManifest',
-    srcDir: '../public',
-    filename: 'sw.js',
     manifest: {
       id: '/',
       name: 'Daylik',
@@ -203,6 +201,7 @@ export default defineNuxtConfig({
       ],
     },
     injectManifest: {
+      swSrc: 'public/sw.js',
       globPatterns: ['**/*.{js,css,html,ico,png,svg,json,woff2}'],
       injectionPoint: '__WB_MANIFEST',
     },
