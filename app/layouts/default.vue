@@ -160,10 +160,10 @@ watch(() => navConfig.value.showFinance, (on) => {
           @click.self="showVoice = false"
         >
           <div
-            class="bg-card rounded-t-3xl"
-            style="max-height: 92dvh; animation: sheet-up .32s cubic-bezier(.2,.85,.25,1)"
+            class="bg-card rounded-t-3xl flex flex-col"
+            style="max-height: 92dvh; padding-bottom: env(safe-area-inset-bottom); animation: sheet-up .32s cubic-bezier(.2,.85,.25,1)"
           >
-            <div class="w-10 h-1.5 rounded-full bg-border mx-auto mt-3 mb-1" />
+            <div class="w-10 h-1.5 shrink-0 rounded-full bg-border mx-auto mt-3 mb-1" />
             <VoiceCapture @done="showVoice = false" />
           </div>
         </div>
@@ -230,7 +230,7 @@ watch(() => navConfig.value.showFinance, (on) => {
                 :key="ac.id"
                 :aria-label="ac.label"
                 :title="ac.label"
-                class="w-9 h-9 rounded-full grid place-items-center transition-transform active:scale-90"
+                class="w-9 h-9 rounded-full grid place-items-center press-subtle"
                 :style="{
                   background: ac.preview,
                   border: currentAccent === ac.id ? '3px solid var(--card)' : '3px solid transparent',

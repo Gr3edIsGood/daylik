@@ -1,171 +1,130 @@
+import { ASSISTANT_LIMITS } from '#shared/assistant'
+
 /**
- * Speech-to-text with automatic strategy selection:
- *   - HTTPS  → browser Web Speech API (instant, no server round-trip)
- *   - HTTP   → MediaRecorder → /api/transcribe (Groq Whisper)
+ * Voice recording → server transcription (Whisper via /api/transcribe).
  *
- * Both strategies are press-to-start / press-to-stop:
- *   const { isSupported, startRecording, stopRecording } = useSpeech()
- *   const promise = startRecording()   // start mic
- *   stopRecording()                    // stop, resolves the promise above
- *   const transcript = await promise
+ * One strategy on every device: the browser's Web Speech API was dropped
+ * because its quality varied by browser/OS and it silently decided what the
+ * assistant heard. Press to start, press to stop; `record()` resolves with
+ * the transcript. Recording auto-stops at ASSISTANT_LIMITS.maxRecordingSec.
+ *
+ *   const speech = useSpeech()
+ *   const text = await speech.record()   // stop() → transcribe → resolve
+ *   speech.cancel()                      // rejects with SpeechError('cancelled')
  */
 
-// ── helpers ───────────────────────────────────────────────────────────────────
+export type SpeechErrorCode = 'cancelled' | 'mic_denied' | 'mic_unavailable' | 'nothing_heard' | 'busy' | 'transcription_failed'
 
-function isSecureContext(): boolean {
-  if (!import.meta.client) return false
-  return window.location.protocol === 'https:' || window.location.hostname === 'localhost'
-}
-
-function hasSpeechRecognition(): boolean {
-  if (!import.meta.client) return false
-  return 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window
-}
-
-function hasMediaRecorder(): boolean {
-  if (!import.meta.client) return false
-  return !!(navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined')
-}
-
-function getSupportedMimeType(): string {
-  if (typeof MediaRecorder === 'undefined') return ''
-  for (const t of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg']) {
-    if (MediaRecorder.isTypeSupported(t)) return t
+export class SpeechError extends Error {
+  constructor(public readonly code: SpeechErrorCode) {
+    super(code)
   }
-  return ''
 }
 
-function mimeToExt(mime: string): string {
-  if (mime.startsWith('audio/webm')) return 'webm'
-  if (mime.startsWith('audio/mp4'))  return 'mp4'
-  if (mime.startsWith('audio/ogg'))  return 'ogg'
+const MIME_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg']
+/** Below this a blob is container headers, not speech — don't pay for a transcription. */
+const MIN_AUDIO_BYTES = 2000
+
+function extensionFor(mime: string): string {
+  if (mime.startsWith('audio/mp4')) return 'mp4'
+  if (mime.startsWith('audio/ogg')) return 'ogg'
   return 'webm'
 }
-
-// ── Web Speech strategy ───────────────────────────────────────────────────────
-
-let _recognition: any = null
-
-function webSpeechRecord(lang: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const SR = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
-    const rec = new SR()
-    rec.lang = lang
-    rec.interimResults = false
-    rec.maxAlternatives = 1
-    // continuous + manual stop() so recording only ends on the user's second button press,
-    // not after the browser's built-in silence timeout.
-    rec.continuous = true
-
-    let finalTranscript = ''
-    rec.onresult = (e: any) => {
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal) finalTranscript += e.results[i][0].transcript + ' '
-      }
-    }
-    rec.onerror = (e: any) => {
-      if (e.error === 'no-speech' || e.error === 'aborted') return
-      reject(new Error(e.error))
-    }
-    rec.onend = () => {
-      _recognition = null
-      resolve(finalTranscript.trim())
-    }
-
-    _recognition = rec
-    rec.start()
-  })
-}
-
-// ── MediaRecorder strategy ────────────────────────────────────────────────────
-
-let _recorder: MediaRecorder | null = null
-
-function mediaRecorderRecord(): Promise<string> {
-  return new Promise(async (resolve, reject) => {
-    let stream: MediaStream
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    } catch {
-      reject(new Error('Microphone access denied'))
-      return
-    }
-
-    const mimeType = getSupportedMimeType()
-    const chunks: BlobPart[] = []
-
-    try {
-      _recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
-    } catch {
-      _recorder = new MediaRecorder(stream)
-    }
-
-    _recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
-
-    _recorder.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop())
-      const actualMime = _recorder?.mimeType || mimeType || 'audio/webm'
-      const blob = new Blob(chunks, { type: actualMime })
-      const ext  = mimeToExt(actualMime)
-      const file = new File([blob], `recording.${ext}`, { type: actualMime })
-      const fd   = new FormData()
-      fd.append('audio', file)
-      try {
-        const res = await $fetch<{ transcript: string }>('/api/transcribe', { method: 'POST', body: fd })
-        resolve(res.transcript ?? '')
-      } catch (e: any) {
-        reject(new Error(e?.data?.message ?? 'Transcription failed'))
-      }
-    }
-
-    _recorder.onerror = (e: any) => {
-      stream.getTracks().forEach((t) => t.stop())
-      reject(new Error(e?.error?.message ?? 'Recording error'))
-    }
-
-    _recorder.start()
-  })
-}
-
-// ── Public composable ─────────────────────────────────────────────────────────
-
-// Web Speech can exist but be non-functional (Android without Google speech
-// services, Samsung Internet, some WebViews) — start() then errors with
-// 'network' / 'service-not-allowed'. Once seen, use MediaRecorder for the
-// rest of the session instead of failing every attempt.
-let _webSpeechBroken = false
-const WEBSPEECH_FALLBACK_ERRORS = ['network', 'service-not-allowed', 'language-not-supported']
 
 export function useSpeech() {
   const { locale } = useI18n()
 
-  const useWebSpeech = import.meta.client && isSecureContext() && hasSpeechRecognition()
-  const isSupported  = import.meta.client && (useWebSpeech || hasMediaRecorder())
+  // getUserMedia only exists on secure origins (HTTPS / localhost).
+  const isSupported = import.meta.client
+    && !!navigator.mediaDevices?.getUserMedia
+    && typeof MediaRecorder !== 'undefined'
 
-  const strategy = useWebSpeech ? 'webspeech' : 'mediarecorder'
+  const recording = ref(false)
+  const seconds = ref(0)
 
-  const langMap: Record<string, string> = { en: 'en-US', ru: 'ru-RU' }
+  let recorder: MediaRecorder | null = null
+  let stream: MediaStream | null = null
+  let ticker: ReturnType<typeof setInterval> | null = null
+  let upload: AbortController | null = null
+  let cancelled = false
 
-  async function startRecording(): Promise<string> {
-    if (useWebSpeech && !_webSpeechBroken) {
-      try {
-        return await webSpeechRecord(langMap[locale.value] ?? 'en-US')
-      }
-      catch (e: any) {
-        if (hasMediaRecorder() && WEBSPEECH_FALLBACK_ERRORS.includes(e?.message)) {
-          _webSpeechBroken = true
-          return mediaRecorderRecord()
-        }
-        throw e
-      }
+  function release() {
+    if (ticker) { clearInterval(ticker); ticker = null }
+    stream?.getTracks().forEach(t => t.stop())
+    stream = null
+    recorder = null
+    recording.value = false
+  }
+
+  async function record(): Promise<string> {
+    if (!isSupported) throw new SpeechError('mic_unavailable')
+    if (recorder) throw new SpeechError('cancelled')
+    cancelled = false
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
     }
-    return mediaRecorderRecord()
+    catch (err) {
+      release()
+      throw new SpeechError(err instanceof DOMException && err.name === 'NotAllowedError' ? 'mic_denied' : 'mic_unavailable')
+    }
+    if (cancelled) { release(); throw new SpeechError('cancelled') }
+
+    const mimeType = MIME_TYPES.find(t => MediaRecorder.isTypeSupported(t))
+    const chunks: Blob[] = []
+    const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined)
+    recorder = rec
+
+    const audio = await new Promise<Blob>((resolve, reject) => {
+      rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
+      rec.onstop = () => resolve(new Blob(chunks, { type: rec.mimeType || mimeType || 'audio/webm' }))
+      rec.onerror = () => reject(new SpeechError('mic_unavailable'))
+      rec.start()
+      recording.value = true
+      seconds.value = 0
+      ticker = setInterval(() => {
+        seconds.value++
+        if (seconds.value >= ASSISTANT_LIMITS.maxRecordingSec) stop()
+      }, 1000)
+    }).finally(release)
+
+    if (cancelled) throw new SpeechError('cancelled')
+    if (audio.size < MIN_AUDIO_BYTES) throw new SpeechError('nothing_heard')
+
+    const form = new FormData()
+    form.append('audio', new File([audio], `recording.${extensionFor(audio.type)}`, { type: audio.type }))
+    form.append('language', locale.value === 'en' ? 'en' : 'ru')
+    upload = new AbortController()
+    try {
+      const res = await $fetch<{ transcript: string }>('/api/transcribe', { method: 'POST', body: form, signal: upload.signal })
+      if (!res.transcript.trim()) throw new SpeechError('nothing_heard')
+      return res.transcript.trim()
+    }
+    catch (err) {
+      if (err instanceof SpeechError) throw err
+      if (cancelled) throw new SpeechError('cancelled')
+      const rateLimited = typeof err === 'object' && err !== null && 'statusCode' in err && err.statusCode === 429
+      throw new SpeechError(rateLimited ? 'busy' : 'transcription_failed')
+    }
+    finally {
+      upload = null
+    }
   }
 
-  function stopRecording() {
-    if (_recognition) _recognition.stop()
-    if (_recorder?.state === 'recording') _recorder.stop()
+  /** Finish recording; the pending record() continues to transcription. */
+  function stop() {
+    if (recorder?.state === 'recording') recorder.stop()
   }
 
-  return { isSupported, strategy, startRecording, stopRecording }
+  /** Abort recording or transcription; the pending record() rejects with 'cancelled'. */
+  function cancel() {
+    cancelled = true
+    upload?.abort()
+    if (recorder?.state === 'recording') recorder.stop()
+    else release()
+  }
+
+  onBeforeUnmount(cancel)
+
+  return { isSupported, recording: readonly(recording), seconds: readonly(seconds), record, stop, cancel }
 }

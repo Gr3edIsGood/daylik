@@ -6,6 +6,11 @@ data
 .nitro
 .cache
 dist
+*.tsbuildinfo
+
+# Local agent instructions and settings
+/.gitworkflow
+/.claude
 
 # Node
 node_modules

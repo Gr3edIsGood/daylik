@@ -37,7 +37,7 @@ function isActive(path: string) {
         aria-label="Voice capture"
         class="absolute left-1/2 -translate-x-1/2 -translate-y-[26px] z-10
                w-[60px] h-[60px] rounded-full bg-primary text-primary-foreground
-               grid place-items-center transition-transform active:scale-90"
+               grid place-items-center press-subtle"
         style="box-shadow: 0 8px 24px color-mix(in oklab, var(--primary) 50%, transparent), 0 0 0 5px var(--background)"
         @click="showVoice = true"
       >

@@ -68,7 +68,7 @@ function close() {
           </div>
 
           <!-- Voice capture content -->
-          <div class="flex-1 overflow-y-auto">
+          <div class="flex-1 min-h-0">
             <VoiceCapture @done="close" @cancel="close" />
           </div>
         </div>

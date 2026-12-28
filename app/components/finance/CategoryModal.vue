@@ -176,8 +176,9 @@ function remove() {
             {{ t('common.cancel') }}
           </UiButton>
           <UiButton
+            variant="destructive"
             size="sm"
-            class="flex-1 h-10 bg-destructive text-white hover:bg-destructive/90"
+            class="flex-1 h-10 text-white"
             @click="remove"
           >{{ t('common.delete') }}</UiButton>
         </div>

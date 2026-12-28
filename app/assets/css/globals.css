@@ -51,6 +51,7 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
   --ui-radius:        12px;   /* overridden at runtime by useUiPreset() */
   --ui-font:          "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --btn-press-depth:  3px;   /* set to 0px for flat presets             */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --radius: 0.75rem;
   --radius-card: 20px;
   --nav-height: 64px;
@@ -234,19 +235,19 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
 }
 
 /* Primary-colored shadow ledge (UiButton default variant + custom .d-btn-primary) */
-.btn-press[data-variant="default"]:not(:disabled),
-.d-btn-primary:not(:disabled) {
+.btn-press[data-variant="default"],
+.d-btn-primary {
   box-shadow: 0 var(--btn-press-depth, 0px) 0 0 var(--accent-press);
 }
 
 /* Destructive */
-.btn-press[data-variant="destructive"]:not(:disabled) {
+.btn-press[data-variant="destructive"] {
   box-shadow: 0 var(--btn-press-depth, 0px) 0 0 oklch(0.44 0.18 25);
 }
 
 /* Outline / secondary */
-.btn-press[data-variant="outline"]:not(:disabled),
-.btn-press[data-variant="secondary"]:not(:disabled) {
+.btn-press[data-variant="outline"],
+.btn-press[data-variant="secondary"] {
   box-shadow: 0 var(--btn-press-depth, 0px) 0 0
     color-mix(in oklch, var(--input) 65%, var(--foreground) 35%);
 }
@@ -262,6 +263,19 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
 .btn-press[data-variant="link"]:not(:disabled) {
   box-shadow: none !important;
   transform:  none !important;
+}
+
+/* ── Subtle press for round icon buttons (mic FAB, accent swatches) ─────── */
+.press-subtle {
+  transition: transform 160ms var(--ease-out), opacity 150ms ease;
+}
+.press-subtle:active {
+  transform: scale(0.97);
+  opacity: 0.9;
+}
+@media (prefers-reduced-motion: reduce) {
+  .press-subtle { transition: opacity 150ms ease; }
+  .press-subtle:active { transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }

@@ -1,510 +1,423 @@
 <script setup lang="ts">
-import type { AIDraft } from '~/types'
-import { useProjectsStore } from '~/stores/projects'
-import { useTasksStore }    from '~/stores/tasks'
-import { useRoutinesStore } from '~/stores/routines'
-import { useContactsStore } from '~/stores/contacts'
-import { useLibraryStore }  from '~/stores/library'
-import { useFinanceStore }  from '~/stores/finance'
-import { localDateKey, parseAmountInput } from '~/lib/money'
+import { ArrowUp, Check, LoaderCircle, MessageCircleQuestion, Mic, Pencil, Square } from '@lucide/vue'
+import { ASSISTANT_LIMITS } from '#shared/assistant'
+import { SpeechError, type SpeechErrorCode } from '~/composables/useSpeech'
+
+/**
+ * Conversational capture: the user speaks or types, the assistant answers and
+ * keeps a draft of proposed actions; nothing is written until Apply.
+ * Mounted as the global bottom sheet (default layout), the /voice page and the
+ * VoiceBubble overlay — the parent gives it a bounded height; the conversation
+ * scrolls and the apply bar + composer stay pinned at the bottom.
+ */
 
 const emit = defineEmits<{ done: []; cancel: [] }>()
 
-const projectsStore = useProjectsStore()
-const tasksStore    = useTasksStore()
-const routinesStore = useRoutinesStore()
-const contactsStore = useContactsStore()
-const libraryStore  = useLibraryStore()
-const financeStore  = useFinanceStore()
-const { t }         = useI18n()
-const { categoryLabel } = useFinanceLabels()
-const speech        = useSpeech()
+const { t, locale } = useI18n()
+const assistant = useAssistant()
+const { phase, messages, draft, selected, error, needsAnswer, missingAccount, canApply, selectedCount, canUndo } = assistant
+const speech = useSpeech()
+const { recording, seconds } = speech
 
-type VoiceState = 'idle' | 'recording' | 'processing' | 'reviewing' | 'saving' | 'done'
+const composer = ref('')
+const composerRef = ref<{ $el: HTMLTextAreaElement } | null>(null)
+const scroller = ref<HTMLElement | null>(null)
 
-const state       = ref<VoiceState>('idle')
-const transcript  = ref('')
-const draft       = ref<AIDraft | null>(null)
-// Snapshot of draft project names at parse time / last rename — lets us detect
-// when the user edits a project's name in the review UI so we can propagate
-// the rename to every task (etc.) that referenced the old name by string.
-const projectNameSnapshot = ref<string[]>([])
-const error       = ref('')
-const manualInput = ref('')
-const showManual  = ref(!speech.isSupported)
+/** A record() call is pending: recording, then transcribing. */
+const listening = ref(false)
+const transcribing = computed(() => listening.value && !recording.value)
+const speechError = ref<SpeechErrorCode | null>(null)
+const busy = computed(() => phase.value !== 'idle' || listening.value)
 
-async function startRecording() {
-  error.value = ''
-  if (!speech.isSupported) { showManual.value = true; return }
-  state.value = 'recording'
-  try {
-    transcript.value = await speech.startRecording()
-    // Nothing was said (stop without speech, or Android auto-ended on silence)
-    // — don't burn an AI call on an empty transcript.
-    if (!transcript.value.trim()) {
-      error.value = t('voice.nothing_recognized')
-      state.value = 'idle'
-      return
-    }
-    await processTranscript(transcript.value)
-  }
-  catch (e: any) {
-    error.value = e.message || t('voice.recording_failed')
-    state.value = 'idle'
-  }
-}
+const examples = computed(() => [t('voice.example_1'), t('voice.example_2'), t('voice.example_3')])
+const lastUserId = computed(() => messages.value.findLast(m => m.role === 'user')?.id)
+const draftProjects = computed(() => draft.value.flatMap(a => (a.type === 'create_project' ? [{ id: a.id, name: a.name }] : [])))
 
-function stopRecording() {
-  state.value = 'processing'
-  speech.stopRecording()
-}
-
-async function submitManual() {
-  if (!manualInput.value.trim()) return
-  transcript.value = manualInput.value.trim()
-  showManual.value = false
-  await processTranscript(transcript.value)
-}
-
-async function processTranscript(text: string) {
-  state.value = 'processing'
-  try {
-    // Build context from existing app data so AI knows what already exists
-    const context = {
-      projects: projectsStore.items.map(p => p.name),
-      people:   contactsStore.items.map(c => ({ name: c.name, relationship: c.relationship })),
-      // Labels, not raw names — the model should see the categories the user reads
-      categories: financeStore.categories.map(c => categoryLabel(c)),
-    }
-    const res = await $fetch<AIDraft>('/api/ai-parse', {
-      method: 'POST',
-      body: { transcript: text, context },
-    })
-    draft.value = JSON.parse(JSON.stringify(res))
-    // Ensure arrays always exist
-    draft.value!.people ??= []
-    draft.value!.notes  ??= []
-    draft.value!.expenses ??= []
-    expenseAmounts.value = draft.value!.expenses.map(e => String(e.amount ?? ''))
-    // A spoken noun the parser couldn't map to a real category ("coffee") would
-    // sit invisibly in the model while the picker shows "pick a category" —
-    // clear it so the row reads the way it will be saved (uncategorized).
-    for (const de of draft.value!.expenses) {
-      if (de.categoryName && !expenseCategoryOptions(de.kind).some(o => o.toLowerCase() === de.categoryName.toLowerCase())) {
-        de.categoryName = ''
-      }
-    }
-    projectNameSnapshot.value = draft.value!.projects.map(p => p.name)
-    state.value = 'reviewing'
-  }
-  catch {
-    error.value = t('voice.parse_failed')
-    state.value = 'idle'
-  }
-}
-
-// When a draft project is renamed in the review UI, propagate the rename to
-// every task (matched by the OLD name, case-insensitively) so saveAll() links
-// them to the right project instead of falling through to Inbox.
-function renameProject(idx: number) {
-  if (!draft.value) return
-  const dp = draft.value.projects[idx]
-  if (!dp) return
-  const oldName = projectNameSnapshot.value[idx]
-  const newName = dp.name.trim()
-  if (oldName && newName && oldName.toLowerCase() !== newName.toLowerCase()) {
-    for (const dt of draft.value.tasks) {
-      if (dt.projectName?.toLowerCase() === oldName.toLowerCase()) dt.projectName = newName
-    }
-  }
-  projectNameSnapshot.value[idx] = newName
-}
-
-function removeProject(idx: number) { draft.value?.projects.splice(idx, 1) }
-function removeTask(idx: number)    { draft.value?.tasks.splice(idx, 1) }
-function removeRoutine(idx: number) { draft.value?.routines.splice(idx, 1) }
-function removePerson(idx: number)  { draft.value?.people.splice(idx, 1) }
-function removeNote(idx: number)    { draft.value?.notes.splice(idx, 1) }
-
-// The amount input keeps its own text buffer: a number-typed v-model rewrites
-// "12," to "12" mid-typing and eats the separator. `amount` (major units,
-// exactly as spoken) stays the source of truth for saving.
-const expenseAmounts = ref<string[]>([])
-
-function setExpenseAmount(idx: number, raw: string | number) {
-  const de = draft.value?.expenses[idx]
-  if (!de) return
-  expenseAmounts.value[idx] = String(raw)
-  const minor = parseAmountInput(String(raw))
-  de.amount = minor === null ? 0 : minor / 100
-}
-
-function removeExpense(idx: number) {
-  draft.value?.expenses.splice(idx, 1)
-  expenseAmounts.value.splice(idx, 1)
-}
-
-/** Category labels the user can pick for a row, matching its direction. */
-function expenseCategoryOptions(kind: 'expense' | 'income'): string[] {
-  const list = kind === 'income' ? financeStore.incomeCategories : financeStore.expenseCategories
-  return list.map(c => categoryLabel(c))
-}
-
-async function saveAll() {
-  if (!draft.value) return
-  speech.stopRecording()  // release mic if still active
-  state.value = 'saving'
-  const projectIdMap: Record<string, string> = {}
-
-  // Projects
-  for (const dp of draft.value.projects) {
-    const existing = projectsStore.items.find(p => p.name.toLowerCase() === dp.name.toLowerCase())
-    if (existing) {
-      projectIdMap[dp.name] = existing.id
-    }
-    else {
-      const { PROJECT_COLORS, PROJECT_ICONS } = await import('~/types')
-      const p = await projectsStore.add({
-        name:        dp.name,
-        description: dp.description,
-        color:       dp.color || PROJECT_COLORS[Math.floor(Math.random() * PROJECT_COLORS.length)],
-        icon:        PROJECT_ICONS[Math.floor(Math.random() * PROJECT_ICONS.length)],
-        status:      dp.status,
-        type:        'project',
-      })
-      projectIdMap[dp.name] = p.id
-    }
-  }
-
-  // Tasks
-  for (const dt of draft.value.tasks) {
-    const projectId =
-      projectIdMap[dt.projectName] ||
-      projectsStore.items.find(p => p.name.toLowerCase() === dt.projectName.toLowerCase())?.id ||
-      projectsStore.inboxId || ''
-    await tasksStore.add({
-      projectId, title: dt.title, description: dt.description,
-      status: dt.status, priority: dt.priority, dueDate: dt.dueDate,
-      dueTime: dt.dueTime, labels: dt.labels || [],
-      notifyTimes: dt.notifyMins ?? [],
-    })
-  }
-
-  // Routines
-  for (const dr of draft.value.routines) {
-    await routinesStore.add({
-      title: dr.title, category: dr.category || 'General',
-      repeatDays: dr.repeatDays, preferredTime: dr.preferredTime,
-      priority: dr.priority, active: true,
-      notifyTimes: dr.notifyTimes ?? [],
-    })
-  }
-
-  // People (contacts)
-  for (const dp of draft.value.people) {
-    const existing = contactsStore.items.find(c => c.name.toLowerCase() === dp.name.toLowerCase())
-    if (!existing) {
-      await contactsStore.add({
-        name:            dp.name,
-        relationship:    dp.relationship || 'other',
-        company:         dp.company,
-        tags:            [],
-      })
-    }
-  }
-
-  // Notes (library)
-  for (const dn of draft.value.notes) {
-    await libraryStore.add({
-      type:     dn.type || 'note',
-      content:  dn.content,
-      title:    dn.title,
-      source:   dn.source,
-      tags:     [],
-      favorite: false,
-    })
-  }
-
-  // Money (finance transactions)
-  const accountId = financeStore.accounts.find(a => !a.archived)?.id ?? null
-  for (const de of draft.value.expenses) {
-    // A row the user blanked out or the model returned garbled would otherwise
-    // land as a 0 ₽ transaction that only shows up in the monthly totals.
-    if (!Number.isFinite(de.amount) || de.amount <= 0) continue
-    const category = financeStore.categories.find(
-      c => categoryLabel(c).toLowerCase() === (de.categoryName ?? '').toLowerCase(),
-    )
-    await financeStore.addTransaction({
-      kind:        de.kind,
-      amountMinor: Math.round(de.amount * 100),
-      accountId,
-      toAccountId: null,
-      categoryId:  category?.id ?? null,
-      projectId:   null,
-      date:        de.date ?? localDateKey(),
-      note:        de.note ?? null,
-    })
-  }
-
-  state.value = 'done'
-  // Auto-close after showing the ✅ for 1.2s; manual button is the fallback
-  setTimeout(() => emit('done'), 1200)
-}
-
-function reset() {
-  state.value = 'idle'
-  transcript.value = ''
-  draft.value = null
-  error.value = ''
-  manualInput.value = ''
-  expenseAmounts.value = []
-  showManual.value = !speech.isSupported
-}
-
-function cancel() {
-  reset()
-  emit('cancel')
-}
-
-// All project names available to assign tasks to (draft + existing)
-const allProjectOptions = computed(() => {
-  const draftNames = (draft.value?.projects ?? []).map(p => p.name)
-  const storeNames = projectsStore.items
-    .filter(p => p.name.toLowerCase() !== 'inbox')
-    .map(p => p.name)
-  return [...new Set([...draftNames, ...storeNames])]
+const elapsed = computed(() => {
+  const s = seconds.value
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 })
 
-const hasDraft = computed(() => {
-  if (!draft.value) return false
-  return (
-    (draft.value.projects?.length ?? 0) +
-    (draft.value.tasks?.length ?? 0) +
-    (draft.value.routines?.length ?? 0) +
-    (draft.value.people?.length ?? 0) +
-    (draft.value.notes?.length ?? 0) +
-    (draft.value.expenses?.length ?? 0)
-  ) > 0
+/** Assistant failures where resending the same text can succeed (it stays in the composer). */
+const RETRYABLE_ERRORS = new Set(['voice.error_assistant', 'voice.error_busy'])
+
+const errorText = computed(() => {
+  if (speechError.value) return t(`voice.speech_error.${speechError.value}`)
+  if (error.value && RETRYABLE_ERRORS.has(error.value)) return t(error.value)
+  return null
+})
+
+// ── Composer ─────────────────────────────────────────────────────────────────
+
+function composerEl(): HTMLTextAreaElement | null {
+  return composerRef.value?.$el ?? null
+}
+
+function focusComposer() {
+  nextTick(() => {
+    const el = composerEl()
+    if (!el) return
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  })
+}
+
+// Grow with the text up to max-h; past that the textarea scrolls.
+watch(composer, () => nextTick(() => {
+  const el = composerEl()
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + 2}px`
+}))
+
+/** Puts text that didn't reach the assistant back where the user can edit or resend it. */
+function restoreToComposer(text: string) {
+  const current = composer.value.trim()
+  composer.value = current && current !== text ? `${current} ${text}` : text
+  focusComposer()
+}
+
+let turnSeq = 0
+/** The turn the user cancelled: cancelTurn already handed its text back. */
+let cancelledTurn = -1
+
+async function runTurn(input: string) {
+  const turn = ++turnSeq
+  const ok = await assistant.send(input)
+  if (!ok && cancelledTurn !== turn) restoreToComposer(input)
+}
+
+async function submit(text = composer.value) {
+  const input = text.trim()
+  if (!input || busy.value) return
+  speechError.value = null
+  if (text === composer.value) composer.value = ''
+  await runTurn(input)
+}
+
+function onComposerKey(e: KeyboardEvent) {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+  e.preventDefault()
+  submit()
+}
+
+function cancelTurn() {
+  cancelledTurn = turnSeq
+  const text = assistant.cancelTurn()
+  if (text) restoreToComposer(text)
+}
+
+function editLast() {
+  const text = assistant.undoLast()
+  if (text === null) return
+  composer.value = text
+  focusComposer()
+}
+
+// ── Voice input ──────────────────────────────────────────────────────────────
+
+async function startRecording() {
+  if (busy.value) return
+  stopSpeaking()
+  speechError.value = null
+  error.value = null
+  listening.value = true
+  let transcript: string
+  try {
+    transcript = await speech.record()
+  }
+  catch (e) {
+    const code = e instanceof SpeechError ? e.code : 'transcription_failed'
+    if (code !== 'cancelled') speechError.value = code
+    return
+  }
+  finally {
+    listening.value = false
+  }
+  await runTurn(transcript)
+}
+
+// ── Spoken replies ───────────────────────────────────────────────────────────
+
+const VOICE_PREFS_KEY = 'daylik:voice'
+const canSpeak = import.meta.client && 'speechSynthesis' in window
+const speak = ref(false)
+const speakId = useId()
+
+try {
+  if (import.meta.client) speak.value = JSON.parse(localStorage.getItem(VOICE_PREFS_KEY) ?? '{}')?.speak === true
+}
+catch { /* corrupt entry — keep the default */ }
+
+watch(speak, (on) => {
+  localStorage.setItem(VOICE_PREFS_KEY, JSON.stringify({ speak: on }))
+  if (!on) stopSpeaking()
+})
+
+function stopSpeaking() {
+  if (canSpeak) window.speechSynthesis.cancel()
+}
+
+/** Ids already seen, so an undo that resurfaces an older reply doesn't repeat it. */
+const seenReplies = new Set<string>()
+
+watch(() => messages.value.at(-1), (last) => {
+  if (!last || last.role !== 'assistant' || seenReplies.has(last.id)) return
+  seenReplies.add(last.id)
+  if (!speak.value || !canSpeak) return
+  const utterance = new SpeechSynthesisUtterance(last.content)
+  utterance.lang = locale.value === 'en' ? 'en-US' : 'ru-RU'
+  window.speechSynthesis.cancel()
+  window.speechSynthesis.speak(utterance)
+})
+
+// ── Scrolling ────────────────────────────────────────────────────────────────
+// The newest exchange is pinned to the top of the viewport: the user sees what
+// they said, the reply under it, and the start of the draft below.
+watch(() => messages.value.length, async (n, old) => {
+  if (n <= old) return
+  await nextTick()
+  const box = scroller.value
+  const target = lastUserId.value && box?.querySelector<HTMLElement>(`[data-msg="${lastUserId.value}"]`)
+  if (!box || !target) return
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  box.scrollTo({ top: Math.max(0, target.offsetTop - 12), behavior: reduce ? 'auto' : 'smooth' })
+})
+
+// ── Apply / reset / close ────────────────────────────────────────────────────
+
+let doneTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(phase, (p) => {
+  if (p !== 'done') return
+  stopSpeaking()
+  doneTimer = setTimeout(finish, 1200)
+})
+
+function finish() {
+  if (doneTimer) clearTimeout(doneTimer)
+  doneTimer = null
+  emit('done')
+}
+
+function apply() {
+  stopSpeaking()
+  assistant.apply()
+}
+
+function clearAll() {
+  stopSpeaking()
+  if (listening.value) speech.cancel()
+  speechError.value = null
+  assistant.reset()
+  focusComposer()
+}
+
+function onEscape() {
+  if (listening.value) speech.cancel()
+  else if (phase.value === 'thinking') cancelTurn()
+  // Closing drops the conversation, so Escape only does it while there is nothing to lose.
+  else if (phase.value === 'idle' && !messages.value.length && !draft.value.length && !composer.value.trim()) emit('cancel')
+}
+
+onBeforeUnmount(() => {
+  stopSpeaking()
+  if (doneTimer) clearTimeout(doneTimer)
 })
 </script>
 
 <template>
-  <div class="flex flex-col h-full">
-
-    <!-- Idle / Recording / Processing -->
-    <div
-      v-if="state === 'idle' || state === 'recording' || state === 'processing'"
-      class="flex flex-col items-center px-6 py-8 gap-6 flex-1"
-    >
-      <!-- Mic button -->
-      <template v-if="speech.isSupported">
-        <button
-          class="w-28 h-28 rounded-full flex items-center justify-center transition-all shadow-lg select-none"
-          :class="state === 'recording'
-            ? 'bg-destructive text-white scale-110 animate-pulse'
-            : state === 'processing'
-            ? 'bg-muted text-muted-foreground cursor-not-allowed'
-            : 'bg-primary text-white hover:bg-primary/90 active:scale-95'"
-          :disabled="state === 'processing'"
-          @click="state === 'idle' ? startRecording() : state === 'recording' ? stopRecording() : undefined"
-        >
-          <svg v-if="state === 'recording'" xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="currentColor">
-            <rect x="6" y="6" width="12" height="12" rx="2"/>
-          </svg>
-          <svg v-else xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-            <line x1="12" y1="19" x2="12" y2="23"/>
-            <line x1="8" y1="23" x2="16" y2="23"/>
-          </svg>
-        </button>
-
-        <div class="text-center space-y-1">
-          <p v-if="state === 'idle'" class="text-base font-medium">{{ t('voice.tap_to_speak') }}</p>
-          <template v-else-if="state === 'recording'">
-            <p class="text-base font-medium text-destructive">{{ t('voice.listening') }}</p>
-            <p class="text-sm text-muted-foreground">{{ t('voice.tap_to_stop') }}</p>
-          </template>
-          <div v-else-if="state === 'processing'" class="flex items-center gap-2 text-muted-foreground">
-            <div class="spinner" /> {{ t('voice.analyzing') }}
-          </div>
-        </div>
-      </template>
-
-      <!-- No mic (HTTP) -->
-      <template v-else>
-        <div class="w-16 h-16 rounded-full bg-muted flex items-center justify-center">
-          <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-muted-foreground">
-            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>
-            <line x1="2" y1="2" x2="22" y2="22" stroke-width="2"/>
-          </svg>
-        </div>
-        <div class="text-center space-y-1">
-          <p class="text-sm font-medium">{{ t('voice.no_mic_title') }}</p>
-          <p class="text-xs text-muted-foreground max-w-xs">{{ t('voice.no_mic_hint') }}</p>
-        </div>
-      </template>
-
-      <p v-if="error" class="text-sm text-destructive text-center">{{ error }}</p>
-
-      <!-- Text input -->
-      <div v-if="state === 'idle'" class="w-full space-y-2">
-        <UiButton v-if="speech.isSupported && !showManual" variant="outline" class="w-full" @click="showManual = true">
-          {{ t('voice.type_instead') }}
-        </UiButton>
-        <div v-if="showManual || !speech.isSupported" class="space-y-2">
-          <UiTextarea v-model="manualInput" :placeholder="t('voice.type_placeholder')" :rows="4" />
-          <UiButton class="w-full" :disabled="!manualInput.trim()" @click="submitManual">{{ t('voice.analyze') }}</UiButton>
-        </div>
-      </div>
-    </div>
-
-    <!-- Reviewing draft -->
-    <div v-else-if="state === 'reviewing'" class="px-4 py-4 space-y-4 overflow-y-auto flex-1">
-      <div class="rounded-xl bg-muted px-4 py-3">
-        <p class="text-xs text-muted-foreground mb-1">{{ t('voice.transcript_label') }}</p>
-        <p class="text-sm leading-relaxed">"{{ transcript }}"</p>
-      </div>
-
-      <div v-if="!hasDraft" class="text-center py-8">
-        <p class="text-4xl mb-2">🤔</p>
-        <p class="font-medium mb-1">{{ t('voice.nothing_recognized') }}</p>
-        <p class="text-sm text-muted-foreground mb-4">{{ t('voice.nothing_recognized_hint') }}</p>
-        <UiButton @click="reset">{{ t('common.try_again') }}</UiButton>
-      </div>
-
-      <!-- Projects -->
-      <div v-if="draft?.projects?.length">
-        <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">{{ t('voice.label_projects') }} ({{ draft.projects.length }})</p>
-        <div class="space-y-2">
-          <div v-for="(p, i) in draft.projects" :key="i" class="rounded-xl border bg-card p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <UiBadge variant="info">{{ t('voice.badge_project') }}</UiBadge>
-              <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7" @click="removeProject(i)">✕</UiButton>
-            </div>
-            <UiInput v-model="p.name" :placeholder="t('project.name')" @change="renameProject(i)" />
-          </div>
-        </div>
-      </div>
-
-      <!-- Tasks -->
-      <div v-if="draft?.tasks?.length">
-        <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">{{ t('voice.label_tasks') }} ({{ draft.tasks.length }})</p>
-        <div class="space-y-2">
-          <div v-for="(dt, i) in draft.tasks" :key="i" class="rounded-xl border bg-card p-3 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <select
-                v-model="dt.projectName"
-                class="flex-1 h-8 rounded-lg border border-input bg-secondary px-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
-              >
-                <option value="">{{ t('projects.inbox') }}</option>
-                <option v-for="opt in allProjectOptions" :key="opt" :value="opt">{{ opt }}</option>
-              </select>
-              <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7 flex-shrink-0" @click="removeTask(i)">✕</UiButton>
-            </div>
-            <UiInput v-model="dt.title" :placeholder="t('task.title_placeholder')" />
-            <div class="flex gap-2">
-              <UiInput v-model="dt.dueDate" type="date" class="flex-1" />
-              <select v-model="dt.priority" class="flex-1 h-10 rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none">
-                <option value="low">{{ t('task.priorities.low') }}</option>
-                <option value="medium">{{ t('task.priorities.medium') }}</option>
-                <option value="high">{{ t('task.priorities.high') }}</option>
-              </select>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Routines -->
-      <div v-if="draft?.routines?.length">
-        <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">{{ t('voice.label_routines') }} ({{ draft.routines.length }})</p>
-        <div class="space-y-2">
-          <div v-for="(r, i) in draft.routines" :key="i" class="rounded-xl border bg-card p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <UiBadge variant="success">{{ r.repeatDays.join(', ') }}{{ r.preferredTime ? ` · ${t(`routine.times.${r.preferredTime}`)}` : '' }}</UiBadge>
-              <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7" @click="removeRoutine(i)">✕</UiButton>
-            </div>
-            <UiInput v-model="r.title" :placeholder="t('routine.title_placeholder')" />
-          </div>
-        </div>
-      </div>
-
-      <!-- People -->
-      <div v-if="draft?.people?.length">
-        <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">{{ t('voice.label_people') }} ({{ draft.people.length }})</p>
-        <div class="space-y-2">
-          <div v-for="(person, i) in draft.people" :key="i" class="rounded-xl border bg-card p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <UiBadge variant="outline">{{ t(`people.relationships.${person.relationship || 'other'}`) }}</UiBadge>
-              <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7" @click="removePerson(i)">✕</UiButton>
-            </div>
-            <UiInput v-model="person.name" :placeholder="t('people.name')" />
-            <UiInput v-if="person.company !== undefined" v-model="person.company" :placeholder="t('people.company')" />
-          </div>
-        </div>
-      </div>
-
-      <!-- Notes -->
-      <div v-if="draft?.notes?.length">
-        <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">{{ t('voice.label_notes') }} ({{ draft.notes.length }})</p>
-        <div class="space-y-2">
-          <div v-for="(note, i) in draft.notes" :key="i" class="rounded-xl border bg-card p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <UiBadge variant="secondary">{{ t(`library.types.${note.type}`) }}</UiBadge>
-              <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7" @click="removeNote(i)">✕</UiButton>
-            </div>
-            <UiTextarea v-model="note.content" :rows="2" :placeholder="t('library.write_placeholder')" />
-          </div>
-        </div>
-      </div>
-
-      <!-- Money -->
-      <div v-if="draft?.expenses?.length">
-        <p class="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">{{ t('voice.label_money') }} ({{ draft.expenses.length }})</p>
-        <div class="space-y-2">
-          <div v-for="(ex, i) in draft.expenses" :key="i" class="rounded-xl border bg-card p-3 space-y-2">
-            <div class="flex items-center justify-between">
-              <UiBadge :variant="ex.kind === 'income' ? 'success' : 'warning'">
-                {{ ex.kind === 'income' ? t('voice.badge_income') : t('voice.badge_expense') }}
-              </UiBadge>
-              <UiButton size="icon-sm" variant="ghost" class="text-destructive h-7 w-7" @click="removeExpense(i)">✕</UiButton>
-            </div>
-            <div class="flex gap-2">
-              <UiInput
-                :model-value="expenseAmounts[i] ?? ''"
-                inputmode="decimal"
-                class="flex-1"
-                :placeholder="t('finance.amount')"
-                @update:model-value="setExpenseAmount(i, $event)"
-              />
-              <select v-model="ex.categoryName" class="flex-1 h-10 rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none">
-                <option value="">{{ t('finance.pick_category') }}</option>
-                <option v-for="opt in expenseCategoryOptions(ex.kind)" :key="opt" :value="opt">{{ opt }}</option>
-              </select>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="hasDraft" class="flex gap-3 pt-2 pb-2">
-        <UiButton variant="outline" class="flex-1" @click="cancel">{{ t('common.cancel') }}</UiButton>
-        <UiButton class="flex-1" @click="saveAll">{{ t('voice.save_all') }}</UiButton>
-      </div>
-    </div>
-
-    <!-- Saving -->
-    <div v-else-if="state === 'saving'" class="flex flex-col items-center justify-center gap-4 py-16 flex-1">
-      <div class="spinner" style="width:36px;height:36px;border-width:3px" />
-      <p class="text-muted-foreground">{{ t('voice.saving') }}</p>
-    </div>
-
+  <div class="flex h-full min-h-0 flex-col" @keydown.esc="onEscape">
     <!-- Done -->
-    <div v-else-if="state === 'done'" class="flex flex-col items-center justify-center gap-4 py-16 flex-1">
-      <span class="text-5xl">✅</span>
+    <div v-if="phase === 'done'" class="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-16" role="status">
+      <span class="msg-in grid size-16 place-items-center rounded-full bg-primary/10 text-primary">
+        <Check class="size-8" aria-hidden="true" />
+      </span>
       <p class="font-medium">{{ t('voice.saved') }}</p>
-      <UiButton variant="ghost" size="sm" @click="emit('done')">{{ t('common.done') }}</UiButton>
+      <UiButton variant="ghost" @click="finish">{{ t('common.done') }}</UiButton>
     </div>
 
+    <template v-else>
+      <!-- Toolbar -->
+      <div v-if="canSpeak" class="flex shrink-0 justify-end px-3 pt-1">
+        <label :for="speakId" class="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+          {{ t('voice.speak_replies') }}
+          <UiSwitch :id="speakId" v-model="speak" />
+        </label>
+      </div>
+
+      <!-- Conversation + draft -->
+      <div ref="scroller" class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-2">
+        <div v-if="!messages.length && !draft.length" class="mx-auto max-w-md space-y-3 py-4 text-center">
+          <h3 class="text-base font-semibold">{{ t('voice.empty_title') }}</h3>
+          <p class="text-sm text-muted-foreground">{{ t('voice.empty_hint') }}</p>
+          <p class="pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{{ t('voice.examples') }}</p>
+          <ul class="space-y-2">
+            <li v-for="ex in examples" :key="ex">
+              <button
+                type="button"
+                class="press-subtle min-h-11 w-full rounded-2xl border border-border bg-background px-4 py-2 text-left text-sm hover:bg-accent disabled:opacity-50"
+                :disabled="busy"
+                @click="submit(ex)"
+              >
+                {{ ex }}
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <ol class="space-y-3" aria-live="polite" aria-relevant="additions" :aria-label="t('voice.conversation')">
+          <li
+            v-for="m in messages"
+            :key="m.id"
+            :data-msg="m.id"
+            class="msg-in flex flex-col"
+            :class="m.role === 'user' ? 'items-end' : 'items-start'"
+          >
+            <div
+              class="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm"
+              :class="m.role === 'user'
+                ? 'rounded-br-md bg-primary text-primary-foreground'
+                : m.question
+                  ? 'rounded-bl-md border-2 border-primary/40 bg-primary/5'
+                  : 'rounded-bl-md bg-muted'"
+            >
+              <span v-if="m.question" class="mb-1 flex items-center gap-1 text-xs font-semibold text-primary">
+                <MessageCircleQuestion class="size-3.5" aria-hidden="true" />
+                {{ t('voice.question') }}
+              </span>
+              <span class="sr-only">{{ m.role === 'user' ? t('voice.you') : t('voice.assistant') }}: </span>{{ m.content }}
+            </div>
+            <UiButton
+              v-if="m.id === lastUserId && canUndo"
+              variant="ghost"
+              size="sm"
+              class="mt-0.5 h-10 text-muted-foreground"
+              :aria-label="t('voice.edit_last_aria')"
+              @click="editLast"
+            >
+              <Pencil aria-hidden="true" />
+              {{ t('voice.edit_last') }}
+            </UiButton>
+          </li>
+        </ol>
+
+        <section v-if="draft.length" class="mt-5 space-y-2" :aria-label="t('voice.draft')">
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {{ t('voice.draft_header', { n: draft.length }) }}
+          </h3>
+          <AssistantActionCard
+            v-for="a in draft"
+            :key="a.id"
+            :action="a"
+            :selected="selected.has(a.id)"
+            :draft-projects="draftProjects"
+            :disabled="phase !== 'idle'"
+            @toggle="assistant.toggle(a.id)"
+            @remove="assistant.remove(a.id)"
+            @update="assistant.update(a.id, $event)"
+          />
+        </section>
+      </div>
+
+      <!-- Pinned: apply bar, status, composer -->
+      <div class="shrink-0 space-y-2 border-t border-border px-3 pb-3 pt-2">
+        <div v-if="draft.length" class="space-y-1.5">
+          <p v-if="error === 'voice.error_apply'" role="alert" class="text-sm text-destructive">{{ t('voice.error_apply') }}</p>
+          <p v-else-if="missingAccount" class="text-xs text-amber-700 dark:text-amber-400">{{ t('voice.missing_account') }}</p>
+          <div class="flex gap-2">
+            <UiButton variant="outline" class="h-11" :disabled="phase !== 'idle'" @click="clearAll">
+              {{ t('voice.clear') }}
+            </UiButton>
+            <UiButton class="h-11 flex-1" :disabled="!canApply" @click="apply">
+              <template v-if="phase === 'applying'">
+                <LoaderCircle class="animate-spin" aria-hidden="true" />
+                {{ t('voice.saving') }}
+              </template>
+              <template v-else>{{ t('voice.apply', { n: selectedCount }) }}</template>
+            </UiButton>
+          </div>
+        </div>
+
+        <!-- Status -->
+        <div v-if="recording" class="flex items-center gap-2" role="status">
+          <span class="size-2.5 shrink-0 animate-pulse rounded-full bg-destructive motion-reduce:animate-none" aria-hidden="true" />
+          <span class="text-sm font-medium text-destructive">{{ t('voice.listening') }}</span>
+          <span class="text-sm tabular-nums text-muted-foreground">{{ elapsed }}</span>
+          <span class="flex-1" />
+          <UiButton variant="ghost" class="h-10" @click="speech.cancel()">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="destructive" class="h-10" @click="speech.stop()">
+            <Square class="fill-current" aria-hidden="true" />
+            {{ t('voice.stop') }}
+          </UiButton>
+        </div>
+        <div v-else-if="transcribing || phase === 'thinking'" class="flex items-center gap-2" role="status">
+          <LoaderCircle class="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+          <span class="text-sm text-muted-foreground">{{ transcribing ? t('voice.transcribing') : t('voice.thinking') }}</span>
+          <span class="flex-1" />
+          <UiButton variant="ghost" class="h-10" @click="transcribing ? speech.cancel() : cancelTurn()">
+            {{ t('common.cancel') }}
+          </UiButton>
+        </div>
+
+        <div v-if="errorText" role="alert" class="flex items-center gap-2 text-sm text-destructive">
+          <span class="flex-1">{{ errorText }}</span>
+          <UiButton
+            v-if="!speechError && error && RETRYABLE_ERRORS.has(error) && composer.trim()"
+            variant="outline"
+            class="h-10 shrink-0"
+            :disabled="busy"
+            @click="submit()"
+          >
+            {{ t('common.try_again') }}
+          </UiButton>
+        </div>
+
+        <!-- Composer -->
+        <form v-if="!listening" class="flex items-end gap-2" @submit.prevent="submit()">
+          <UiTextarea
+            ref="composerRef"
+            v-model="composer"
+            rows="1"
+            :maxlength="ASSISTANT_LIMITS.maxInputChars"
+            enterkeyhint="send"
+            :placeholder="needsAnswer ? t('voice.answer_placeholder') : t('voice.type_placeholder')"
+            :aria-label="t('voice.composer_label')"
+            :disabled="phase !== 'idle'"
+            class="max-h-40 min-h-10 resize-none py-2 text-base sm:text-sm"
+            @keydown="onComposerKey"
+          />
+          <UiButton
+            v-if="speech.isSupported"
+            type="button"
+            size="icon"
+            :variant="composer.trim() ? 'secondary' : 'default'"
+            class="shrink-0 rounded-full"
+            :aria-label="t('voice.mic_start')"
+            :disabled="busy"
+            @click="startRecording"
+          >
+            <Mic aria-hidden="true" />
+          </UiButton>
+          <UiButton
+            type="submit"
+            size="icon"
+            :variant="composer.trim() ? 'default' : 'secondary'"
+            class="shrink-0 rounded-full"
+            :aria-label="t('voice.send')"
+            :disabled="!composer.trim() || busy"
+          >
+            <ArrowUp aria-hidden="true" />
+          </UiButton>
+        </form>
+        <p v-if="!speech.isSupported" class="text-xs text-muted-foreground">{{ t('voice.no_mic_hint') }}</p>
+      </div>
+    </template>
   </div>
 </template>
+
+<style scoped>
+.msg-in {
+  animation: pop-in .2s ease-out both;
+}
+</style>
