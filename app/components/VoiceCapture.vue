@@ -25,6 +25,9 @@ const scroller = ref<HTMLElement | null>(null)
 
 /** A record() call is pending: recording, then transcribing. */
 const listening = ref(false)
+/** The microphone has been live during this call; before that the browser is still asking for it. */
+const heard = ref(false)
+watch(recording, (on) => { if (on) heard.value = true })
 const transcribing = computed(() => listening.value && !recording.value)
 const speechError = ref<SpeechErrorCode | null>(null)
 const busy = computed(() => phase.value !== 'idle' || listening.value)
@@ -121,6 +124,7 @@ async function startRecording() {
   stopSpeaking()
   speechError.value = null
   error.value = null
+  heard.value = false
   listening.value = true
   let transcript: string
   try {
@@ -136,6 +140,14 @@ async function startRecording() {
   }
   await runTurn(transcript)
 }
+
+// The composer opens the sheet with something already to do.
+const { takeVoiceIntent } = useAppState()
+onMounted(() => {
+  const intent = takeVoiceIntent()
+  if (intent?.text) submit(intent.text)
+  else if (intent?.listen && speech.isSupported) startRecording()
+})
 
 // ── Spoken replies ───────────────────────────────────────────────────────────
 
@@ -233,7 +245,7 @@ onBeforeUnmount(() => {
       <span class="msg-in grid size-16 place-items-center rounded-full bg-primary/10 text-primary">
         <Check class="size-8" aria-hidden="true" />
       </span>
-      <p class="font-medium">{{ t('voice.saved') }}</p>
+      <p class="font-semibold">{{ t('voice.saved') }}</p>
       <UiButton variant="ghost" @click="finish">{{ t('common.done') }}</UiButton>
     </div>
 
@@ -250,13 +262,13 @@ onBeforeUnmount(() => {
       <div ref="scroller" class="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-2">
         <div v-if="!messages.length && !draft.length" class="mx-auto max-w-md space-y-3 py-4 text-center">
           <h3 class="text-base font-semibold">{{ t('voice.empty_title') }}</h3>
-          <p class="text-sm text-muted-foreground">{{ t('voice.empty_hint') }}</p>
-          <p class="pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{{ t('voice.examples') }}</p>
+          <p class="text-base text-muted-foreground">{{ t('voice.empty_hint') }}</p>
+          <p class="pt-2 text-xs text-muted-foreground">{{ t('voice.examples') }}</p>
           <ul class="space-y-2">
             <li v-for="ex in examples" :key="ex">
               <button
                 type="button"
-                class="press-subtle min-h-11 w-full rounded-2xl border border-border bg-background px-4 py-2 text-left text-sm hover:bg-accent disabled:opacity-50"
+                class="press-subtle min-h-11 w-full rounded-2xl border border-border bg-background px-4 py-2 text-left text-base hover:bg-accent disabled:opacity-50"
                 :disabled="busy"
                 @click="submit(ex)"
               >
@@ -275,12 +287,12 @@ onBeforeUnmount(() => {
             :class="m.role === 'user' ? 'items-end' : 'items-start'"
           >
             <div
-              class="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm"
+              class="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-base"
               :class="m.role === 'user'
-                ? 'rounded-br-md bg-primary text-primary-foreground'
+                ? 'rounded-br-md bg-secondary'
                 : m.question
                   ? 'rounded-bl-md border-2 border-primary/40 bg-primary/5'
-                  : 'rounded-bl-md bg-muted'"
+                  : 'rounded-bl-md border border-border'"
             >
               <span v-if="m.question" class="mb-1 flex items-center gap-1 text-xs font-semibold text-primary">
                 <MessageCircleQuestion class="size-3.5" aria-hidden="true" />
@@ -303,7 +315,7 @@ onBeforeUnmount(() => {
         </ol>
 
         <section v-if="draft.length" class="mt-5 space-y-2" :aria-label="t('voice.draft')">
-          <h3 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <h3 class="text-xs text-muted-foreground">
             {{ t('voice.draft_header', { n: draft.length }) }}
           </h3>
           <AssistantActionCard
@@ -323,8 +335,8 @@ onBeforeUnmount(() => {
       <!-- Pinned: apply bar, status, composer -->
       <div class="shrink-0 space-y-2 border-t border-border px-3 pb-3 pt-2">
         <div v-if="draft.length" class="space-y-1.5">
-          <p v-if="error === 'voice.error_apply'" role="alert" class="text-sm text-destructive">{{ t('voice.error_apply') }}</p>
-          <p v-else-if="missingAccount" class="text-xs text-amber-700 dark:text-amber-400">{{ t('voice.missing_account') }}</p>
+          <p v-if="error === 'voice.error_apply'" role="alert" class="text-base text-destructive">{{ t('voice.error_apply') }}</p>
+          <p v-else-if="missingAccount" class="text-xs text-destructive">{{ t('voice.missing_account') }}</p>
           <div class="flex gap-2">
             <UiButton variant="outline" class="h-11" :disabled="phase !== 'idle'" @click="clearAll">
               {{ t('voice.clear') }}
@@ -342,8 +354,8 @@ onBeforeUnmount(() => {
         <!-- Status -->
         <div v-if="recording" class="flex items-center gap-2" role="status">
           <span class="size-2.5 shrink-0 animate-pulse rounded-full bg-destructive motion-reduce:animate-none" aria-hidden="true" />
-          <span class="text-sm font-medium text-destructive">{{ t('voice.listening') }}</span>
-          <span class="text-sm tabular-nums text-muted-foreground">{{ elapsed }}</span>
+          <span class="text-base text-destructive">{{ t('voice.listening') }}</span>
+          <span class="text-base tabular-nums text-muted-foreground">{{ elapsed }}</span>
           <span class="flex-1" />
           <UiButton variant="ghost" class="h-10" @click="speech.cancel()">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="destructive" class="h-10" @click="speech.stop()">
@@ -353,14 +365,14 @@ onBeforeUnmount(() => {
         </div>
         <div v-else-if="transcribing || phase === 'thinking'" class="flex items-center gap-2" role="status">
           <LoaderCircle class="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
-          <span class="text-sm text-muted-foreground">{{ transcribing ? t('voice.transcribing') : t('voice.thinking') }}</span>
+          <span class="text-base text-muted-foreground">{{ !transcribing ? t('voice.thinking') : heard ? t('voice.transcribing') : t('voice.starting') }}</span>
           <span class="flex-1" />
           <UiButton variant="ghost" class="h-10" @click="transcribing ? speech.cancel() : cancelTurn()">
             {{ t('common.cancel') }}
           </UiButton>
         </div>
 
-        <div v-if="errorText" role="alert" class="flex items-center gap-2 text-sm text-destructive">
+        <div v-if="errorText" role="alert" class="flex flex-col items-start gap-2 text-base text-destructive">
           <span class="flex-1">{{ errorText }}</span>
           <UiButton
             v-if="!speechError && error && RETRYABLE_ERRORS.has(error) && composer.trim()"
@@ -384,7 +396,7 @@ onBeforeUnmount(() => {
             :placeholder="needsAnswer ? t('voice.answer_placeholder') : t('voice.type_placeholder')"
             :aria-label="t('voice.composer_label')"
             :disabled="phase !== 'idle'"
-            class="max-h-40 min-h-10 resize-none py-2 text-base sm:text-sm"
+            class="max-h-40 min-h-10 resize-none py-2 text-base"
             @keydown="onComposerKey"
           />
           <UiButton

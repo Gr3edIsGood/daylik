@@ -15,7 +15,7 @@ const initials = computed(() => {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 })
 
-const sizes = { xs: 'h-7 w-7 text-xs', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-sm', lg: 'h-12 w-12 text-base' }
+const sizes = { xs: 'h-7 w-7 text-xs', sm: 'h-8 w-8 text-xs', md: 'h-10 w-10 text-base', lg: 'h-12 w-12 text-base' }
 </script>
 <template>
   <div

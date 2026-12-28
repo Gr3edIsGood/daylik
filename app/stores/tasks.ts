@@ -1,15 +1,16 @@
 import { defineStore } from 'pinia'
+import { localDateKey } from '~/lib/money'
 import type { Task, TaskStatus } from '~/types'
 
 function nextRecurrenceDate(dueDate: string | undefined, recurrence: string): string {
-  const d = dueDate ? new Date(dueDate) : new Date()
+  const d = dueDate ? new Date(`${dueDate}T00:00:00`) : new Date()
   switch (recurrence) {
     case 'daily':   d.setDate(d.getDate() + 1); break
     case 'weekly':  d.setDate(d.getDate() + 7); break
     case 'monthly': d.setMonth(d.getMonth() + 1); break
     case 'yearly':  d.setFullYear(d.getFullYear() + 1); break
   }
-  return d.toISOString().split('T')[0]
+  return localDateKey(d)
 }
 
 export const useTasksStore = defineStore('tasks', {
@@ -22,13 +23,6 @@ export const useTasksStore = defineStore('tasks', {
     byProject: (s) => (projectId: string) => s.items.filter((t) => t.projectId === projectId),
 
     byId: (s) => (id: string) => s.items.find((t) => t.id === id),
-
-    dueToday: (s) => {
-      const today = new Date().toISOString().split('T')[0]
-      return s.items.filter(
-        (t) => t.dueDate === today && t.status !== 'done' && t.status !== 'skipped',
-      )
-    },
 
     openByProject: (s) => (projectId: string) =>
       s.items.filter(

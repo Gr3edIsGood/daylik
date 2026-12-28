@@ -8,12 +8,12 @@ defineEmits<{ action: [] }>()
 
 <template>
   <div class="flex items-center gap-2 min-w-0">
-    <span class="text-[13px] font-bold tracking-[.02em] text-foreground truncate">
+    <span class="text-xs font-semibold tracking-[.02em] text-foreground truncate">
       <slot />
     </span>
     <span
       v-if="count !== undefined"
-      class="text-xs font-bold text-muted-foreground bg-secondary rounded-full px-[9px] py-0.5 border border-border flex-shrink-0"
+      class="text-xs text-muted-foreground bg-secondary rounded-full px-[9px] py-0.5 border border-border flex-shrink-0"
     >{{ count }}</span>
     <div class="flex-1" />
     <button

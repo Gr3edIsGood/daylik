@@ -31,7 +31,7 @@ const visible = computed(() => !isOnline.value || needRefresh.value)
       >
         <div
           v-if="!isOnline"
-          class="pointer-events-auto w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/95 text-destructive-foreground text-sm font-medium backdrop-blur-sm"
+          class="pointer-events-auto w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-destructive/95 text-destructive-foreground text-base"
         >
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
             <line x1="1" y1="1" x2="23" y2="23"/>
@@ -57,14 +57,14 @@ const visible = computed(() => !isOnline.value || needRefresh.value)
       >
         <div
           v-if="needRefresh"
-          class="pointer-events-auto w-full flex items-center justify-between gap-3 px-4 py-2.5 bg-primary/95 text-primary-foreground text-sm backdrop-blur-sm"
+          class="pointer-events-auto w-full flex items-center justify-between gap-3 px-4 py-2.5 bg-primary/95 text-primary-foreground text-base"
         >
           <div class="flex items-center gap-2">
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
               <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
               <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
             </svg>
-            <span class="font-medium">{{ t('pwa.update_available') }}</span>
+            <span>{{ t('pwa.update_available') }}</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button

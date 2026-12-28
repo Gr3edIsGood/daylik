@@ -30,7 +30,7 @@ const boardColumns = [
 </script>
 
 <template>
-  <div class="h-[132px] rounded-[14px] border border-border bg-secondary p-3.5" aria-hidden="true">
+  <div class="h-[132px] rounded-2xl border border-border bg-background p-3.5" aria-hidden="true">
     <div v-if="props.kind === 'flow'" class="flex h-full flex-col justify-center gap-2.5">
       <div
         v-for="(bar, i) in flowBars"

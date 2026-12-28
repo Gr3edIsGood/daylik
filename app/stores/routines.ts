@@ -1,53 +1,61 @@
 import { defineStore } from 'pinia'
-import type { Routine, RoutineCompletion, RoutineStreak, RepeatDay } from '~/types'
+import { localDateKey, shiftPeriodKey } from '~/lib/money'
+import type { Routine, RoutineCompletion, RepeatDay } from '~/types'
 
 const DAY_MAP: Record<number, RepeatDay> = {
   0: 'sun', 1: 'mon', 2: 'tue', 3: 'wed', 4: 'thu', 5: 'fri', 6: 'sat',
 }
 
-function todayStr() {
-  return new Date().toISOString().split('T')[0]
-}
-
-function yesterdayStr() {
-  const d = new Date()
-  d.setDate(d.getDate() - 1)
-  return d.toISOString().split('T')[0]
+/** Weekday of a local YYYY-MM-DD key. */
+function weekdayOf(dateKey: string): RepeatDay {
+  return DAY_MAP[new Date(`${dateKey}T00:00:00`).getDay()]!
 }
 
 export const useRoutinesStore = defineStore('routines', {
   state: () => ({
     items:       [] as Routine[],
     completions: [] as RoutineCompletion[],
-    streaks:     [] as RoutineStreak[],
     loaded:      false,
   }),
 
   getters: {
     byId: (s) => (id: string) => s.items.find((r) => r.id === id),
 
-    forToday: (s) => {
-      const day = DAY_MAP[new Date().getDay()]
+    /** Active routines scheduled for a local YYYY-MM-DD day. */
+    scheduledOn: (s) => (dateKey: string) => {
+      const day = weekdayOf(dateKey)
       return s.items.filter((r) => r.active && r.repeatDays.includes(day))
     },
 
-    completedToday: (s) => {
-      const today = todayStr()
-      return new Set(s.completions.filter((c) => c.date === today).map((c) => c.routineId))
+    completedOn: (s) => (dateKey: string) =>
+      new Set(s.completions.filter((c) => c.date === dateKey).map((c) => c.routineId)),
+
+    /**
+     * Scheduled days in a row that were completed, ending on `dateKey`. Days the
+     * routine does not repeat on are skipped, and a day still in progress does
+     * not break the streak.
+     */
+    streakOn: (s) => (id: string, dateKey: string) => {
+      const routine = s.items.find((r) => r.id === id)
+      const dates = new Set(s.completions.filter((c) => c.routineId === id).map((c) => c.date))
+      if (!routine || !dates.size) return 0
+
+      let streak = dates.has(dateKey) ? 1 : 0
+      const first = [...dates].reduce((a, b) => (a < b ? a : b))
+      for (let day = shiftPeriodKey(dateKey, 'day', -1); day >= first; day = shiftPeriodKey(day, 'day', -1)) {
+        if (dates.has(day)) streak++
+        else if (routine.repeatDays.includes(weekdayOf(day))) break
+      }
+      return streak
     },
-
-    streakFor: (s) => (id: string) => s.streaks.find((st) => st.routineId === id)?.current ?? 0,
-
-    longestStreakFor: (s) => (id: string) => s.streaks.find((st) => st.routineId === id)?.longest ?? 0,
   },
 
   actions: {
     async hydrate() {
       if (this.loaded) return
-      const data = await $fetch<{ routines: Routine[]; completions: RoutineCompletion[]; streaks: RoutineStreak[] }>('/api/db/routines')
+      const data = await $fetch<{ routines: Routine[]; completions: RoutineCompletion[] }>('/api/db/routines')
       this.items       = data.routines
       this.completions = data.completions
-      this.streaks     = data.streaks
       this.loaded      = true
     },
 
@@ -67,65 +75,23 @@ export const useRoutinesStore = defineStore('routines', {
 
     async remove(id: string) {
       await $fetch('/api/db/routines', { method: 'POST', body: { _action: 'delete', id } })
-      this.items   = this.items.filter((r) => r.id !== id)
-      this.streaks = this.streaks.filter((s) => s.routineId !== id)
+      this.items = this.items.filter((r) => r.id !== id)
     },
 
     async toggleToday(id: string) {
-      const today = todayStr()
+      const today = localDateKey()
       const { completed } = await $fetch<{ completed: boolean }>('/api/db/routines', {
         method: 'POST',
         body: { _action: 'toggle_completion', routineId: id, date: today },
       })
 
-      if (completed) {
-        this.completions.push({ routineId: id, date: today })
-        await this._updateStreak(id, today, true)
-      } else {
-        this.completions = this.completions.filter(
-          (c) => !(c.routineId === id && c.date === today),
-        )
-        await this._updateStreak(id, today, false)
-      }
+      if (completed) this.completions.push({ routineId: id, date: today })
+      else this.completions = this.completions.filter((c) => !(c.routineId === id && c.date === today))
     },
 
     async toggleActive(id: string) {
       const r = this.items.find((r) => r.id === id)
       if (r) await this.update(id, { active: !r.active })
-    },
-
-    async _updateStreak(id: string, today: string, completing: boolean) {
-      let st = this.streaks.find((s) => s.routineId === id)
-      if (!st) {
-        st = { routineId: id, current: 0, longest: 0 }
-        this.streaks.push(st)
-      }
-
-      if (completing) {
-        const wasYesterday = st.lastDate === yesterdayStr()
-        st.current  = wasYesterday ? st.current + 1 : 1
-        st.longest  = Math.max(st.longest, st.current)
-        st.lastDate = today
-      } else {
-        if (st.lastDate === today) {
-          st.current = Math.max(0, st.current - 1)
-          const prev = [...this.completions]
-            .filter((c) => c.routineId === id && c.date < today)
-            .sort((a, b) => b.date.localeCompare(a.date))[0]
-          st.lastDate = prev?.date
-        }
-      }
-
-      await $fetch('/api/db/routines', {
-        method: 'POST',
-        body: {
-          _action:   'update_streak',
-          routineId: id,
-          current:   st.current,
-          longest:   st.longest,
-          lastDate:  st.lastDate,
-        },
-      })
     },
   },
 })

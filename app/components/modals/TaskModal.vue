@@ -9,6 +9,7 @@ const emit  = defineEmits<{ close: []; saved: [Task] }>()
 const tasksStore    = useTasksStore()
 const projectsStore = useProjectsStore()
 const { t } = useI18n()
+const projectLabel = useProjectLabel()
 
 // Tasks from projects shared with view-only permission are read-only here:
 // the server would reject every mutation with a 403, so the form degrades
@@ -28,8 +29,7 @@ const canDelete = computed(() =>
 
 const NOTIFY_OPTIONS = [5, 10, 15, 30, 60, 120]
 function minsLabel(m: number): string {
-  if (m < 60) return `${m} min`
-  return `${m / 60} hr`
+  return m < 60 ? t('voice.unit_min', { n: m }) : t('voice.unit_hour', { n: m / 60 })
 }
 
 const RECURRENCE_OPTIONS = ['daily', 'weekly', 'monthly', 'yearly'] as const
@@ -84,17 +84,17 @@ const availableOptions = computed(() => NOTIFY_OPTIONS.filter(m => !form.notifyT
 interface StatusOpt { value: TaskStatus; dot: string }
 const STATUS_OPTIONS: StatusOpt[] = [
   { value: 'backlog',     dot: 'bg-muted-foreground/60' },
-  { value: 'todo',        dot: 'bg-primary' },
-  { value: 'in_progress', dot: 'bg-amber-400' },
+  { value: 'todo',        dot: 'bg-foreground' },
+  { value: 'in_progress', dot: 'bg-primary' },
   { value: 'blocked',     dot: 'bg-destructive' },
-  { value: 'done',        dot: 'bg-green-500' },
+  { value: 'done',        dot: 'bg-primary/50' },
   { value: 'skipped',     dot: 'bg-muted-foreground/30' },
 ]
 
 interface PrioOpt { value: TaskPriority; active: string }
 const PRIORITY_OPTIONS: PrioOpt[] = [
-  { value: 'low',    active: 'bg-sky-500/10 border-sky-500/40 text-sky-600 dark:text-sky-400' },
-  { value: 'medium', active: 'bg-amber-500/10 border-amber-400/50 text-amber-600 dark:text-amber-400' },
+  { value: 'low',    active: 'bg-foreground text-background border-foreground' },
+  { value: 'medium', active: 'bg-foreground text-background border-foreground' },
   { value: 'high',   active: 'bg-destructive/10 border-destructive/40 text-destructive' },
 ]
 
@@ -134,20 +134,20 @@ async function deleteTask() {
     <!-- View-only shared project: show the task as a summary, no editing -->
     <div v-if="readOnly" class="space-y-4">
       <div class="space-y-3">
-        <p class="text-[15px] font-bold">{{ form.title }}</p>
-        <p v-if="form.description" class="text-sm text-muted-foreground leading-relaxed">{{ form.description }}</p>
+        <p class="text-base font-semibold">{{ form.title }}</p>
+        <p v-if="form.description" class="text-base text-muted-foreground leading-relaxed">{{ form.description }}</p>
         <div class="flex flex-wrap gap-1.5">
-          <span class="inline-flex items-center gap-1.5 h-7 rounded-full px-3 text-xs font-medium bg-secondary">
+          <span class="inline-flex items-center gap-1.5 h-7 rounded-full px-3 text-xs bg-secondary">
             <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background: var(--primary)" />
             {{ t(`task.statuses.${form.status}`) }}
           </span>
-          <span v-if="form.priority !== 'medium'" class="inline-flex items-center h-7 rounded-full px-3 text-xs font-medium bg-secondary">
+          <span v-if="form.priority !== 'medium'" class="inline-flex items-center h-7 rounded-full px-3 text-xs bg-secondary">
             {{ t(`task.priorities.${form.priority}`) }}
           </span>
-          <span v-if="form.dueDate" class="inline-flex items-center h-7 rounded-full px-3 text-xs font-medium bg-secondary">
+          <span v-if="form.dueDate" class="inline-flex items-center h-7 rounded-full px-3 text-xs bg-secondary">
             {{ form.dueDate }}<template v-if="form.dueTime"> · {{ form.dueTime }}</template>
           </span>
-          <span v-if="form.labels" class="inline-flex items-center h-7 rounded-full px-3 text-xs font-medium bg-secondary">
+          <span v-if="form.labels" class="inline-flex items-center h-7 rounded-full px-3 text-xs bg-secondary">
             {{ form.labels.split(',').filter(Boolean).map((l) => l.trim()).join(', ') }}
           </span>
         </div>
@@ -159,24 +159,24 @@ async function deleteTask() {
       <UiInput
         v-model="form.title"
         :placeholder="t('task.title_placeholder')"
-        class="h-11 text-base font-medium"
+        class="h-11 text-base"
         @keydown.enter="save"
       />
 
       <!-- Project — horizontal scrollable chips -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('task.project') }}</label>
+        <label class="text-xs text-muted-foreground mb-2 block">{{ t('task.project') }}</label>
         <div class="flex gap-2 overflow-x-auto pb-0.5 scrollbar-none -mx-1 px-1">
           <button
             v-for="p in projectsStore.items"
             :key="p.id"
-            class="shrink-0 inline-flex items-center gap-1.5 h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+            class="shrink-0 inline-flex items-center gap-1.5 h-8 rounded-full px-3 text-xs border transition-colors"
             :class="form.projectId === p.id
-              ? 'bg-primary text-primary-foreground border-primary'
+              ? 'bg-foreground text-background border-foreground'
               : 'bg-secondary text-secondary-foreground border-transparent hover:bg-muted'"
             @click="form.projectId = p.id"
           >
-            <span>{{ p.icon }}</span>{{ p.name }}
+            <span aria-hidden="true">{{ p.icon }}</span>{{ projectLabel(p) }}
           </button>
         </div>
       </div>
@@ -184,32 +184,32 @@ async function deleteTask() {
       <!-- Date / Time -->
       <div class="flex gap-2" style="gap:8px">
         <div class="flex-1 overflow-hidden" style="min-width:0">
-          <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('task.due_date') }}</label>
+          <label class="text-xs text-muted-foreground mb-1 block">{{ t('task.due_date') }}</label>
           <UiInput v-model="form.dueDate" type="date" class="min-w-0" style="min-width:0;width:100%" />
         </div>
         <div class="flex-1 overflow-hidden" style="min-width:0">
-          <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('task.due_time') }}</label>
+          <label class="text-xs text-muted-foreground mb-1 block">{{ t('task.due_time') }}</label>
           <UiInput v-model="form.dueTime" type="time" class="min-w-0" style="min-width:0;width:100%" />
         </div>
       </div>
 
       <!-- Recurrence -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('task.repeats') }}</label>
+        <label class="text-xs text-muted-foreground mb-2 block">{{ t('task.repeats') }}</label>
         <div class="flex gap-1.5 flex-wrap">
           <button
-            class="inline-flex items-center h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+            class="inline-flex items-center h-8 rounded-full px-3 text-xs border transition-colors"
             :class="form.recurrence === null
-              ? 'bg-primary text-primary-foreground border-primary'
+              ? 'bg-foreground text-background border-foreground'
               : 'bg-secondary border-transparent text-secondary-foreground hover:bg-muted'"
             @click="form.recurrence = null"
           >{{ t('task.recurrence.none') }}</button>
           <button
             v-for="r in RECURRENCE_OPTIONS"
             :key="r"
-            class="inline-flex items-center gap-1 h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+            class="inline-flex items-center gap-1 h-8 rounded-full px-3 text-xs border transition-colors"
             :class="form.recurrence === r
-              ? 'bg-primary text-primary-foreground border-primary'
+              ? 'bg-foreground text-background border-foreground'
               : 'bg-secondary border-transparent text-secondary-foreground hover:bg-muted'"
             @click="form.recurrence = r"
           >
@@ -221,7 +221,7 @@ async function deleteTask() {
 
       <!-- Priority — 3-chip toggle -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('task.priority') }}</label>
+        <label class="text-xs text-muted-foreground mb-2 block">{{ t('task.priority') }}</label>
         <div class="flex gap-2">
           <button
             v-for="p in PRIORITY_OPTIONS"
@@ -243,20 +243,20 @@ async function deleteTask() {
 
       <!-- Status — wrapping chip pills -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('task.status') }}</label>
+        <label class="text-xs text-muted-foreground mb-2 block">{{ t('task.status') }}</label>
         <div class="flex flex-wrap gap-2">
           <button
             v-for="s in STATUS_OPTIONS"
             :key="s.value"
-            class="inline-flex items-center gap-1.5 h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+            class="inline-flex items-center gap-1.5 h-8 rounded-full px-3 text-xs border transition-colors"
             :class="form.status === s.value
-              ? 'bg-primary/10 border-primary/30 text-primary'
+              ? 'bg-foreground text-background border-foreground'
               : 'bg-secondary border-transparent text-secondary-foreground hover:bg-muted'"
             @click="form.status = s.value"
           >
             <span
               class="w-1.5 h-1.5 rounded-full shrink-0"
-              :class="form.status === s.value ? 'bg-primary' : s.dot"
+              :class="form.status === s.value ? 'bg-background' : s.dot"
             />
             {{ t(`task.statuses.${s.value}`) }}
           </button>
@@ -265,18 +265,18 @@ async function deleteTask() {
 
       <!-- Description -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('task.description') }}</label>
+        <label class="text-xs text-muted-foreground mb-1 block">{{ t('task.description') }}</label>
         <UiTextarea v-model="form.description" :placeholder="t('task.description_placeholder')" :rows="3" />
       </div>
 
       <!-- Reminders -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1.5 block">{{ t('task.reminders') }}</label>
+        <label class="text-xs text-muted-foreground mb-1.5 block">{{ t('task.reminders') }}</label>
         <div class="flex flex-wrap gap-1.5">
           <span
             v-for="m in form.notifyTimes"
             :key="m"
-            class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary"
+            class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs text-primary"
           >
             {{ t('task.reminder_label', { time: minsLabel(m) }) }}
             <button class="ml-0.5 text-primary/60 hover:text-primary leading-none" @click="removeNotify(m)">✕</button>
@@ -295,12 +295,12 @@ async function deleteTask() {
             </button>
             <div
               v-if="showNotifyAdd"
-              class="absolute left-0 top-full z-10 mt-1 rounded-xl border bg-card shadow-lg py-1 min-w-[120px]"
+              class="absolute left-0 top-full z-10 mt-1 rounded-xl border bg-popover shadow-[var(--shadow-pop)] py-1 min-w-[120px]"
             >
               <button
                 v-for="m in availableOptions"
                 :key="m"
-                class="w-full px-3 py-1.5 text-left text-sm hover:bg-muted transition-colors"
+                class="w-full px-3 py-1.5 text-left text-base hover:bg-muted transition-colors"
                 @click="addNotify(m)"
               >
                 {{ t('task.reminder_label', { time: minsLabel(m) }) }}
@@ -315,7 +315,7 @@ async function deleteTask() {
 
       <!-- Labels -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('task.labels') }}</label>
+        <label class="text-xs text-muted-foreground mb-1 block">{{ t('task.labels') }}</label>
         <UiInput v-model="form.labels" :placeholder="t('task.labels_placeholder')" />
       </div>
 

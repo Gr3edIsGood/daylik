@@ -17,15 +17,9 @@ const toAccount = computed(() => store.accountById(props.transaction.toAccountId
 
 const isTransfer = computed(() => props.transaction.kind === 'transfer')
 
-/** Transfers have no category, so they borrow the neutral surface palette. */
-const color = computed(() => {
-  if (isTransfer.value) return 'var(--muted-foreground)'
-  return category.value?.color ?? 'var(--muted-foreground)'
-})
-
-const amountColor = computed(() => {
-  if (isTransfer.value) return 'var(--muted-foreground)'
-  return props.transaction.kind === 'income' ? 'var(--primary)' : 'var(--destructive)'
+const amountClass = computed(() => {
+  if (isTransfer.value) return 'text-muted-foreground'
+  return props.transaction.kind === 'income' ? 'text-primary' : ''
 })
 
 /** Sign carries the direction — amounts themselves are always stored positive. */
@@ -46,48 +40,40 @@ const subtitle = computed(() => {
   return props.transaction.accountId ? accountLabel(account.value) : ''
 })
 
-/** Account chip is redundant when the subtitle already shows the account. */
-const accountChip = computed(() => {
+/** Naming the account is redundant when the subtitle already shows the account. */
+const accountName = computed(() => {
   if (isTransfer.value || !props.transaction.note || !props.transaction.accountId) return ''
   return accountLabel(account.value)
 })
 </script>
 
 <template>
-  <div
-    class="flex items-center gap-2.5 rounded-[16px] border border-border bg-card px-3 py-2.5 cursor-pointer transition-colors hover:bg-secondary"
-    @click="emit('edit', transaction)"
-  >
-    <div
-      class="w-9 h-9 rounded-[11px] grid place-items-center text-[15px] flex-none"
-      :style="{
-        background: `color-mix(in oklab, ${color} 15%, var(--card))`,
-        border: `1px solid color-mix(in oklab, ${color} 26%, transparent)`,
-      }"
-    >
-      <ArrowRightLeft v-if="isTransfer" :size="15" :style="{ color }" />
-      <template v-else>{{ category?.icon || '•' }}</template>
-    </div>
+  <li class="flex items-center">
+    <button type="button" class="flex min-w-0 flex-1 items-center gap-3 py-3 text-left" @click="emit('edit', transaction)">
+      <span class="grid w-6 flex-none place-items-center" aria-hidden="true">
+        <ArrowRightLeft v-if="isTransfer" :size="18" class="text-muted-foreground" />
+        <template v-else>{{ category?.icon || '•' }}</template>
+      </span>
 
-    <div class="flex-1 min-w-0">
-      <p class="text-[14px] font-semibold truncate">{{ title }}</p>
-      <p v-if="subtitle" class="text-[12px] text-muted-foreground truncate">{{ subtitle }}</p>
-    </div>
+      <span class="min-w-0 flex-1">
+        <span class="block [overflow-wrap:anywhere]">{{ title }}</span>
+        <span v-if="subtitle" class="mt-0.5 flex gap-1 text-xs text-muted-foreground">
+          <span class="min-w-0 truncate">{{ subtitle }}</span>
+          <span v-if="accountName" class="max-w-1/2 flex-none truncate">· {{ accountName }}</span>
+        </span>
+      </span>
 
-    <span
-      v-if="accountChip"
-      class="hidden sm:inline-flex flex-none px-2 py-0.5 rounded-full bg-secondary text-[11px] font-medium text-secondary-foreground"
-    >{{ accountChip }}</span>
-
-    <p class="text-[14px] font-bold tabular-nums flex-none" :style="{ color: amountColor }">{{ amountText }}</p>
+      <span class="flex-none" :class="amountClass">{{ amountText }}</span>
+    </button>
 
     <button
-      class="w-8 h-8 rounded-[10px] grid place-items-center text-muted-foreground flex-none transition-colors hover:text-destructive hover:bg-destructive/10"
+      type="button"
+      class="icon-btn -mr-3"
       :aria-label="t('common.delete')"
       :title="t('common.delete')"
-      @click.stop="emit('remove', transaction.id)"
+      @click="emit('remove', transaction.id)"
     >
-      <Trash2 :size="14" />
+      <Trash2 :size="18" aria-hidden="true" />
     </button>
-  </div>
+  </li>
 </template>

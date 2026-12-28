@@ -1,6 +1,8 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --font-sans: "Golos Text", system-ui, sans-serif;
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -16,146 +18,101 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* Border-radius tokens — all scale with --ui-radius set by the style preset */
-  --radius-sm:  calc(var(--ui-radius) * 0.5);
-  --radius-md:  calc(var(--ui-radius) * 0.85);
-  --radius-lg:  var(--ui-radius);
-  --radius-xl:  calc(var(--ui-radius) * 1.35);
-  --radius-2xl: calc(var(--ui-radius) * 1.7);
-  --radius-3xl: calc(var(--ui-radius) * 2.5);
+  /* Two text sizes carry the whole interface; 28px is for headings only. */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.4;
+  --text-title: 1.75rem;
+  --text-title--line-height: 1.14;
+  --text-title--letter-spacing: -0.015em;
+
+  /* 5px marks, 8px controls, 12px panels, 16px sheets */
+  --radius-sm:  5px;
+  --radius-md:  8px;
+  --radius-lg:  8px;
+  --radius-xl:  8px;
+  --radius-2xl: 12px;
+  --radius-3xl: 16px;
 }
 
-/* ── design accent themes (override --primary when data-accent is set) ──────── */
-:root,
-html[data-accent="blue"]    { --accent-hue: oklch(0.62 0.16 256); --accent-press: oklch(0.55 0.16 256); --accent-soft-val: oklch(0.95 0.04 256); }
-html[data-accent="violet"]  { --accent-hue: oklch(0.60 0.18 300); --accent-press: oklch(0.53 0.18 300); --accent-soft-val: oklch(0.95 0.045 300); }
-html[data-accent="teal"]    { --accent-hue: oklch(0.58 0.11 195); --accent-press: oklch(0.51 0.11 195); --accent-soft-val: oklch(0.94 0.045 195); }
-html[data-accent="green"]   { --accent-hue: oklch(0.58 0.14 150); --accent-press: oklch(0.51 0.14 150); --accent-soft-val: oklch(0.94 0.05 150); }
-html[data-accent="orange"]  { --accent-hue: oklch(0.64 0.16 55);  --accent-press: oklch(0.57 0.16 55);  --accent-soft-val: oklch(0.95 0.06 65); }
-html[data-accent="rose"]    { --accent-hue: oklch(0.61 0.18 12);  --accent-press: oklch(0.54 0.18 12);  --accent-soft-val: oklch(0.95 0.05 12); }
-html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press: oklch(0.34 0.02 265); --accent-soft-val: oklch(0.94 0.006 265); }
-
-.dark[data-accent="blue"],    html[data-accent="blue"].dark    { --accent-hue: oklch(0.70 0.15 256); --accent-press: oklch(0.64 0.15 256); --accent-soft-val: oklch(0.34 0.07 256); }
-.dark[data-accent="violet"],  html[data-accent="violet"].dark  { --accent-hue: oklch(0.71 0.16 300); --accent-press: oklch(0.65 0.16 300); --accent-soft-val: oklch(0.34 0.08 300); }
-.dark[data-accent="teal"],    html[data-accent="teal"].dark    { --accent-hue: oklch(0.72 0.11 195); --accent-press: oklch(0.66 0.11 195); --accent-soft-val: oklch(0.34 0.06 195); }
-.dark[data-accent="green"],   html[data-accent="green"].dark   { --accent-hue: oklch(0.72 0.14 150); --accent-press: oklch(0.66 0.14 150); --accent-soft-val: oklch(0.34 0.07 150); }
-.dark[data-accent="orange"],  html[data-accent="orange"].dark  { --accent-hue: oklch(0.74 0.15 60);  --accent-press: oklch(0.68 0.15 60);  --accent-soft-val: oklch(0.36 0.07 60); }
-.dark[data-accent="rose"],    html[data-accent="rose"].dark    { --accent-hue: oklch(0.72 0.16 12);  --accent-press: oklch(0.66 0.16 12);  --accent-soft-val: oklch(0.35 0.08 12); }
-.dark[data-accent="neutral"], html[data-accent="neutral"].dark { --accent-hue: oklch(0.80 0.02 265); --accent-press: oklch(0.72 0.02 265); --accent-soft-val: oklch(0.32 0.008 265); }
-
 :root {
-  --ui-radius:        12px;   /* overridden at runtime by useUiPreset() */
-  --ui-font:          "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --btn-press-depth:  3px;   /* set to 0px for flat presets             */
+  --btn-press-depth: 3px;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --radius: 0.75rem;
-  --radius-card: 20px;
-  --nav-height: 64px;
 
-  /* shadcn-compatible tokens (light) */
-  --background:        oklch(0.985 0.004 255);
-  --foreground:        oklch(0.24 0.015 262);
-  --card:              #ffffff;
-  --card-foreground:   oklch(0.24 0.015 262);
-  --popover:           #ffffff;
-  --popover-foreground: oklch(0.24 0.015 262);
-  --primary:           var(--accent-hue, oklch(0.62 0.16 256));
-  --primary-foreground: #ffffff;
-  --secondary:         oklch(0.975 0.004 255);
-  --secondary-foreground: oklch(0.24 0.015 262);
-  --muted:             oklch(0.975 0.004 255);
-  --muted-foreground:  oklch(0.50 0.015 262);
-  --accent:            var(--accent-soft-val, oklch(0.95 0.04 256));
-  --accent-foreground: var(--accent-hue, oklch(0.62 0.16 256));
-  --destructive:       oklch(0.58 0.18 25);
-  --border:            oklch(0.92 0.005 262);
-  --input:             oklch(0.88 0.006 262);
-  --ring:              var(--accent-hue, oklch(0.62 0.16 256));
+  /* Green means "act", "done" or "now". Red means late or destructive. */
+  --background:             oklch(1 0 0);
+  --foreground:             oklch(0.23 0.012 160);
+  --card:                   oklch(1 0 0);
+  --card-foreground:        var(--foreground);
+  --popover:                oklch(1 0 0);
+  --popover-foreground:     var(--foreground);
+  --primary:                oklch(0.46 0.105 155);
+  --primary-press:          oklch(0.36 0.09 155);
+  --primary-foreground:     oklch(1 0 0);
+  --secondary:              oklch(0.965 0.005 160);
+  --secondary-foreground:   var(--foreground);
+  --muted:                  oklch(0.945 0.006 160);
+  --muted-foreground:       oklch(0.48 0.012 160);
+  --accent:                 oklch(0.95 0.025 155);
+  --accent-foreground:      var(--primary);
+  --destructive:            oklch(0.52 0.17 28);
+  --destructive-press:      oklch(0.4 0.14 28);
+  --destructive-foreground: oklch(1 0 0);
+  --border:                 oklch(0.905 0.006 160);
+  --input:                  oklch(0.82 0.008 160);
+  --control:                oklch(0.62 0.012 160);  /* outline of an empty checkbox, ≥3:1 */
+  --ring:                   var(--primary);
 
-  /* design-system aliases (used in custom components) */
-  --d-bg:        oklch(0.985 0.004 255);
-  --d-surface:   #ffffff;
-  --d-surface-2: oklch(0.975 0.004 255);
-  --d-text:      oklch(0.24 0.015 262);
-  --d-text-2:    oklch(0.50 0.015 262);
-  --d-text-3:    oklch(0.66 0.012 262);
-  --d-border:    oklch(0.92 0.005 262);
-  --d-border-2:  oklch(0.88 0.006 262);
-  --d-accent:    var(--accent-hue, oklch(0.62 0.16 256));
-  --d-accent-on: #ffffff;
-  --d-accent-soft: var(--accent-soft-val, oklch(0.95 0.04 256));
+  /* task status */
+  --st-backlog-fg: oklch(0.48 0.012 160); --st-backlog-bg: oklch(0.955 0.005 160);
+  --st-todo-fg:    oklch(0.23 0.012 160); --st-todo-bg:    oklch(0.945 0.006 160);
+  --st-prog-fg:    oklch(0.46 0.105 155); --st-prog-bg:    oklch(0.95 0.025 155);
+  --st-block-fg:   oklch(0.52 0.17 28);   --st-block-bg:   oklch(0.955 0.025 28);
+  --st-done-fg:    oklch(0.46 0.105 155); --st-done-bg:    oklch(0.95 0.025 155);
+  --st-skip-fg:    oklch(0.48 0.012 160); --st-skip-bg:    oklch(0.955 0.005 160);
 
-  /* status chips */
-  --st-backlog-fg: oklch(0.50 0.02 260); --st-backlog-bg: oklch(0.95 0.005 260);
-  --st-todo-fg:    oklch(0.55 0.15 256); --st-todo-bg:    oklch(0.95 0.04 256);
-  --st-prog-fg:    oklch(0.60 0.14 70);  --st-prog-bg:    oklch(0.95 0.05 80);
-  --st-block-fg:   oklch(0.58 0.18 25);  --st-block-bg:   oklch(0.95 0.04 25);
-  --st-done-fg:    oklch(0.55 0.13 155); --st-done-bg:    oklch(0.95 0.05 155);
-  --st-skip-fg:    oklch(0.60 0.01 260); --st-skip-bg:    oklch(0.96 0.003 260);
+  --shadow-pop: 0 10px 40px oklch(0.2 0.01 160 / 0.18);
+  --track:      oklch(0.93 0.006 160);
+  --scrim:      oklch(0.25 0.01 160 / 0.4);
 
-  /* priority */
-  --pr-low:  oklch(0.65 0.02 260);
-  --pr-med:  var(--accent-hue, oklch(0.62 0.16 256));
-  --pr-high: oklch(0.58 0.18 25);
-
-  --shadow-card: 0 1px 2px oklch(0.2 0.02 260 / 0.04), 0 6px 20px oklch(0.2 0.02 260 / 0.05);
-  --shadow-pop:  0 10px 40px oklch(0.2 0.02 260 / 0.18);
-  --ring-track:  oklch(0.93 0.006 262);
-  --scrim:       oklch(0.3 0.02 262 / 0.38);
+  color-scheme: light;
 }
 
 .dark {
-  --background:        oklch(0.16 0.012 264);
-  --foreground:        oklch(0.95 0.006 255);
-  --card:              oklch(0.213 0.014 264);
-  --card-foreground:   oklch(0.95 0.006 255);
-  --popover:           oklch(0.213 0.014 264);
-  --popover-foreground: oklch(0.95 0.006 255);
-  --primary:           var(--accent-hue, oklch(0.70 0.15 256));
-  --primary-foreground: oklch(0.16 0.012 264);
-  --secondary:         oklch(0.235 0.015 264);
-  --secondary-foreground: oklch(0.95 0.006 255);
-  --muted:             oklch(0.235 0.015 264);
-  --muted-foreground:  oklch(0.72 0.012 258);
-  --accent:            var(--accent-soft-val, oklch(0.34 0.07 256));
-  --accent-foreground: var(--accent-hue, oklch(0.70 0.15 256));
-  --destructive:       oklch(0.704 0.191 22.216);
-  --border:            oklch(0.30 0.014 264);
-  --input:             oklch(0.36 0.016 264);
-  --ring:              var(--accent-hue, oklch(0.70 0.15 256));
+  --background:             oklch(0.19 0.008 160);
+  --foreground:             oklch(0.94 0.005 160);
+  --card:                   oklch(0.215 0.009 160);
+  --popover:                oklch(0.235 0.009 160);
+  --primary:                oklch(0.79 0.13 155);
+  --primary-press:          oklch(0.6 0.12 155);
+  --primary-foreground:     oklch(0.19 0.02 160);
+  --secondary:              oklch(0.235 0.009 160);
+  --muted:                  oklch(0.27 0.009 160);
+  --muted-foreground:       oklch(0.72 0.01 160);
+  --accent:                 oklch(0.3 0.035 155);
+  --destructive:            oklch(0.76 0.13 28);
+  --destructive-press:      oklch(0.58 0.13 28);
+  --destructive-foreground: oklch(0.19 0.02 28);
+  --border:                 oklch(0.31 0.009 160);
+  --input:                  oklch(0.4 0.01 160);
+  --control:                oklch(0.56 0.012 160);
 
-  /* design-system aliases (dark) */
-  --d-bg:        oklch(0.16 0.012 264);
-  --d-surface:   oklch(0.213 0.014 264);
-  --d-surface-2: oklch(0.235 0.015 264);
-  --d-text:      oklch(0.95 0.006 255);
-  --d-text-2:    oklch(0.72 0.012 258);
-  --d-text-3:    oklch(0.58 0.012 258);
-  --d-border:    oklch(0.30 0.014 264);
-  --d-border-2:  oklch(0.36 0.016 264);
-  --d-accent:    var(--accent-hue, oklch(0.70 0.15 256));
-  --d-accent-on: oklch(0.16 0.012 264);
-  --d-accent-soft: var(--accent-soft-val, oklch(0.34 0.07 256));
+  --st-backlog-fg: oklch(0.72 0.01 160);  --st-backlog-bg: oklch(0.27 0.009 160);
+  --st-todo-fg:    oklch(0.94 0.005 160); --st-todo-bg:    oklch(0.29 0.009 160);
+  --st-prog-fg:    oklch(0.79 0.13 155);  --st-prog-bg:    oklch(0.3 0.035 155);
+  --st-block-fg:   oklch(0.76 0.13 28);   --st-block-bg:   oklch(0.3 0.045 28);
+  --st-done-fg:    oklch(0.79 0.13 155);  --st-done-bg:    oklch(0.3 0.035 155);
+  --st-skip-fg:    oklch(0.72 0.01 160);  --st-skip-bg:    oklch(0.27 0.009 160);
 
-  /* status chips (dark) */
-  --st-backlog-bg: oklch(0.30 0.01 260); --st-backlog-fg: oklch(0.78 0.01 260);
-  --st-todo-bg:    oklch(0.34 0.07 256); --st-todo-fg:    oklch(0.82 0.09 256);
-  --st-prog-bg:    oklch(0.36 0.06 75);  --st-prog-fg:    oklch(0.85 0.10 80);
-  --st-block-bg:   oklch(0.34 0.08 25);  --st-block-fg:   oklch(0.83 0.10 25);
-  --st-done-bg:    oklch(0.33 0.07 155); --st-done-fg:    oklch(0.83 0.10 155);
-  --st-skip-bg:    oklch(0.28 0.006 260);--st-skip-fg:    oklch(0.66 0.01 260);
+  --shadow-pop: 0 10px 40px oklch(0 0 0 / 0.5);
+  --track:      oklch(0.31 0.009 160);
+  --scrim:      oklch(0.08 0.01 160 / 0.6);
 
-  --pr-low:  oklch(0.65 0.02 260);
-  --pr-high: oklch(0.58 0.18 25);
-
-  --shadow-card: 0 1px 3px oklch(0 0 0 / 0.20), 0 6px 20px oklch(0 0 0 / 0.25);
-  --shadow-pop:  0 10px 40px oklch(0 0 0 / 0.50);
-  --ring-track:  oklch(0.30 0.014 264);
-  --scrim:       oklch(0.08 0.02 264 / 0.6);
+  color-scheme: dark;
 }
 
 @layer base {
@@ -165,18 +122,66 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
     -webkit-tap-highlight-color: transparent;
   }
   body {
-    @apply bg-background text-foreground;
-    font-family: var(--ui-font, "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif);
+    @apply bg-background font-sans text-base text-foreground;
+    font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
     overflow-x: hidden;
   }
+  button { touch-action: manipulation; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   ::-webkit-scrollbar { width: 4px; height: 4px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
 }
 
+@layer components {
+  /* List of rows split by hairlines — the default container for any collection. */
+  .rows > * + * { border-top: 1px solid var(--border); }
+
+  /* Heading of a block inside a page. */
+  .section-title { font-size: 1rem; line-height: 1.4; font-weight: 600; }
+
+  /* Square button that holds a single icon. */
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    color: var(--muted-foreground);
+    transition: color 150ms ease, background-color 150ms ease;
+  }
+  .icon-btn:disabled { opacity: 0.4; }
+  @media (hover: hover) and (pointer: fine) {
+    .icon-btn:not(:disabled):hover { color: var(--foreground); background: var(--secondary); }
+  }
+
+  /* One choice out of a few, as underlined text. Scrolls when it does not fit. */
+  .tab-strip {
+    display: flex;
+    gap: 20px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-strip::-webkit-scrollbar { display: none; }
+  .tab-strip > button {
+    flex: none;
+    min-height: 44px;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    transition: color 150ms ease;
+  }
+  .tab-strip > button:focus-visible { outline-offset: -2px; }
+  .tab-strip > button[aria-pressed="true"] {
+    color: var(--foreground);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--foreground);
+  }
+}
+
 @layer utilities {
-  .pb-nav { padding-bottom: calc(var(--nav-height) + 1rem + env(safe-area-inset-bottom)); }
   .pt-safe { padding-top: max(0.75rem, env(safe-area-inset-top)); }
   .spinner {
     width: 20px; height: 20px;
@@ -191,7 +196,6 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
 
 /* ── iOS Safari fixes (outside any @layer so they beat utilities) ─────────── */
 /* 1. Prevent auto-zoom on input focus — font-size must be ≥16px on iOS.      */
-/*    Placed outside @layer base so it wins over Tailwind's text-sm utility.  */
 @supports (-webkit-touch-callout: none) {
   input, select, textarea { font-size: 16px !important; }
 
@@ -207,18 +211,13 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
   }
 }
 
-@keyframes spin       { to { transform: rotate(360deg); } }
-@keyframes slide-up   { from { transform: translateY(100%); } to { transform: translateY(0); } }
-@keyframes fade-in    { from { opacity: 0; } to { opacity: 1; } }
-@keyframes pop-in     { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
-@keyframes sheet-up   { from { transform: translateY(100%); } to { transform: translateY(0); } }
-@keyframes check-bounce { 0% { transform: scale(1); } 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
-@keyframes pulse-ring { 0% { transform: scale(.85); opacity: .7; } 70% { transform: scale(1.6); opacity: 0; } 100% { opacity: 0; } }
-/* ── Mechanical button press effect ─────────────────────────────────────── */
+@keyframes spin     { to { transform: rotate(360deg); } }
+@keyframes fade-in  { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop-in   { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
 
-/* Base transition — covers UiButton (.btn-press) and custom page buttons (.d-btn-primary) */
-.btn-press,
-.d-btn-primary {
+/* ── Mechanical button press ─────────────────────────────────────────────── */
+.btn-press {
   transition:
     box-shadow 70ms ease,
     transform   70ms ease,
@@ -228,44 +227,16 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
     opacity          150ms ease !important;
 }
 
-/* Drop on press */
-.btn-press:not(:disabled):active,
-.d-btn-primary:not(:disabled):active {
-  transform: translateY(var(--btn-press-depth, 0px));
-}
+/* Only the main action of a screen stands proud of the page. */
+.btn-press[data-variant="default"]     { box-shadow: 0 var(--btn-press-depth) 0 0 var(--primary-press); }
+.btn-press[data-variant="destructive"] { box-shadow: 0 var(--btn-press-depth) 0 0 var(--destructive-press); }
 
-/* Primary-colored shadow ledge (UiButton default variant + custom .d-btn-primary) */
-.btn-press[data-variant="default"],
-.d-btn-primary {
-  box-shadow: 0 var(--btn-press-depth, 0px) 0 0 var(--accent-press);
-}
-
-/* Destructive */
-.btn-press[data-variant="destructive"] {
-  box-shadow: 0 var(--btn-press-depth, 0px) 0 0 oklch(0.44 0.18 25);
-}
-
-/* Outline / secondary */
-.btn-press[data-variant="outline"],
-.btn-press[data-variant="secondary"] {
-  box-shadow: 0 var(--btn-press-depth, 0px) 0 0
-    color-mix(in oklch, var(--input) 65%, var(--foreground) 35%);
-}
-
-/* Remove ledge when pressed — translateY handles the drop */
-.btn-press[data-variant]:not(:disabled):active,
-.d-btn-primary:not(:disabled):active {
+.btn-press:is([data-variant="default"], [data-variant="destructive"]):not(:disabled):active {
+  transform: translateY(var(--btn-press-depth));
   box-shadow: none;
 }
 
-/* Ghost & link: no physical feel */
-.btn-press[data-variant="ghost"]:not(:disabled),
-.btn-press[data-variant="link"]:not(:disabled) {
-  box-shadow: none !important;
-  transform:  none !important;
-}
-
-/* ── Subtle press for round icon buttons (mic FAB, accent swatches) ─────── */
+/* ── Subtle press for icon buttons and list choices ──────────────────────── */
 .press-subtle {
   transition: transform 160ms var(--ease-out), opacity 150ms ease;
 }
@@ -273,19 +244,11 @@ html[data-accent="neutral"] { --accent-hue: oklch(0.42 0.02 265); --accent-press
   transform: scale(0.97);
   opacity: 0.9;
 }
+
 @media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; }
   .press-subtle { transition: opacity 150ms ease; }
   .press-subtle:active { transform: none; }
-}
-
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
-@media (prefers-reduced-motion: reduce) {
-  .btn-press, .d-btn-primary { transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease !important; }
-  .btn-press:active, .d-btn-primary:active { transform: none !important; }
-}
-
-/* ── Desktop overrides (≥900px) ─────────────────────────────────────────── */
-@media (min-width: 900px) {
-  /* Remove bottom-nav padding — pages scroll inside the main content wrapper */
-  .pb-nav { padding-bottom: 1.5rem !important; }
+  .btn-press { transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease !important; }
+  .btn-press:active { transform: none !important; }
 }

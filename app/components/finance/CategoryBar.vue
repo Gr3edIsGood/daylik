@@ -12,16 +12,8 @@ const sharePercent = computed(() => Math.min(100, Math.round(props.spend.share *
 
 const limitMinor = computed(() => props.spend.category.monthlyLimitMinor ?? 0)
 
-/** Over budget once the ratio passes 1 — drives the destructive palette below. */
+/** Over budget once the ratio passes 1 — the only thing that turns a row red. */
 const over = computed(() => props.spend.limitRatio !== null && props.spend.limitRatio > 1)
-
-/** Bar fill: the category's own colour, red once it breaks its budget. */
-const barColor = computed(() => (over.value ? 'var(--destructive)' : props.spend.category.color))
-
-/** Budget bar is clamped at 100% — the overflow is stated in words instead. */
-const budgetPercent = computed(() =>
-  props.spend.limitRatio === null ? 0 : Math.min(100, Math.round(props.spend.limitRatio * 100)),
-)
 
 const budgetText = computed(() => {
   if (props.spend.limitRatio === null) return ''
@@ -33,57 +25,21 @@ const budgetText = computed(() => {
 </script>
 
 <template>
-  <div class="rounded-[16px] border border-border bg-card px-3.5 py-3" style="box-shadow: var(--shadow-card)">
-    <div class="flex items-center gap-2.5">
-      <div
-        class="w-8 h-8 rounded-[10px] grid place-items-center text-[15px] flex-none"
-        :style="{
-          background: `color-mix(in oklab, ${spend.category.color} 16%, var(--card))`,
-          border: `1px solid color-mix(in oklab, ${spend.category.color} 28%, transparent)`,
-        }"
-      >{{ spend.category.icon }}</div>
-
-      <div class="flex-1 min-w-0">
-        <p class="text-[13.5px] font-semibold truncate">{{ categoryLabel(spend.category) }}</p>
-        <p class="text-[11.5px] text-muted-foreground">{{ sharePercent }}%</p>
-      </div>
-
-      <p class="text-[14px] font-bold tabular-nums flex-none">{{ money(spend.spentMinor) }}</p>
+  <li class="py-3">
+    <div class="flex items-baseline gap-4">
+      <p class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ spend.category.icon }} {{ categoryLabel(spend.category) }}</p>
+      <p class="flex-none">{{ money(spend.spentMinor) }}</p>
     </div>
-
-    <!-- Share of the month -->
-    <div class="h-[6px] rounded-full overflow-hidden mt-2.5" style="background: var(--ring-track)">
+    <p class="mt-0.5 text-xs text-muted-foreground">
+      {{ t('finance.share', { percent: sharePercent }) }}
+      <template v-if="budgetText">· <span :class="over ? 'text-destructive' : ''">{{ budgetText }}</span></template>
+    </p>
+    <div class="mt-2 h-1 overflow-hidden rounded-full bg-[var(--track)]" aria-hidden="true">
       <div
         class="h-full rounded-full"
-        :style="{ width: `${sharePercent}%`, background: barColor, transition: 'width .6s cubic-bezier(.2,.8,.2,1)' }"
+        :class="over ? 'bg-destructive' : 'bg-foreground'"
+        :style="{ width: `${sharePercent}%` }"
       />
     </div>
-
-    <!-- Budget, only for categories that have one -->
-    <template v-if="spend.limitRatio !== null">
-      <div class="flex items-center justify-between gap-2 mt-2.5 mb-1">
-        <span
-          class="text-[11.5px] font-semibold"
-          :style="{ color: over ? 'var(--destructive)' : 'var(--muted-foreground)' }"
-        >{{ budgetText }}</span>
-        <span
-          class="text-[11.5px] font-semibold tabular-nums"
-          :style="{ color: over ? 'var(--destructive)' : 'var(--muted-foreground)' }"
-        >{{ Math.round((spend.limitRatio ?? 0) * 100) }}%</span>
-      </div>
-      <div
-        class="h-[4px] rounded-full overflow-hidden"
-        :style="{ background: over ? 'color-mix(in oklab, var(--destructive) 18%, transparent)' : 'var(--ring-track)' }"
-      >
-        <div
-          class="h-full rounded-full"
-          :style="{
-            width: `${budgetPercent}%`,
-            background: over ? 'var(--destructive)' : 'var(--primary)',
-            transition: 'width .6s cubic-bezier(.2,.8,.2,1)',
-          }"
-        />
-      </div>
-    </template>
-  </div>
+  </li>
 </template>

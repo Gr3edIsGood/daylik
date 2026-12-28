@@ -81,75 +81,72 @@ function remove() {
     :show="open"
     @close="close"
   >
-    <div class="space-y-4">
+    <div class="space-y-5">
 
       <!-- Name — a seeded account shows its localized label above the raw editable value -->
-      <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('finance.account_name') }}</label>
-        <p v-if="account?.slug" class="text-xs text-muted-foreground/70 mb-1">{{ accountLabel(account) }}</p>
+      <label class="block">
+        <span class="mb-1 block text-xs text-muted-foreground">{{ t('finance.account_name') }}</span>
+        <span v-if="account?.slug" class="mb-1 block text-xs text-muted-foreground">{{ accountLabel(account) }}</span>
         <UiInput
           v-model="form.name"
           :placeholder="t('finance.account_name')"
-          class="h-11 text-base font-medium"
+          class="h-11"
           @keydown.enter="save"
         />
-      </div>
+      </label>
 
-      <!-- Kind -->
-      <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('finance.account') }}</label>
-        <div class="flex gap-1 rounded-full bg-secondary p-1">
+      <div role="group" :aria-label="t('finance.account')">
+        <p class="mb-2 text-xs text-muted-foreground" aria-hidden="true">{{ t('finance.account') }}</p>
+        <div class="flex flex-wrap gap-2">
           <button
             v-for="k in KINDS"
             :key="k"
-            class="flex-1 h-8 rounded-full text-xs font-semibold transition-colors"
-            :class="form.kind === k ? 'bg-card text-foreground shadow-[var(--shadow-card)]' : 'text-muted-foreground hover:text-foreground'"
+            type="button"
+            class="h-11 rounded-md border px-3 transition-colors"
+            :class="form.kind === k ? 'border-foreground bg-foreground text-background' : 'border-input hover:bg-secondary'"
+            :aria-pressed="form.kind === k"
             @click="form.kind = k"
           >{{ t(`finance.account_kinds.${k}`) }}</button>
         </div>
       </div>
 
-      <!-- Opening balance -->
-      <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('finance.opening_balance') }}</label>
+      <label class="block">
+        <span class="mb-1 block text-xs text-muted-foreground">{{ t('finance.opening_balance') }}</span>
         <UiInput
           v-model="form.balance"
           inputmode="decimal"
           :placeholder="t('finance.opening_balance')"
-          class="h-11 tabular-nums"
+          class="h-11"
           @keydown.enter="save"
         />
-        <p class="text-xs mt-1" :class="balanceMinor === undefined ? 'text-destructive' : 'text-muted-foreground'">
+        <span class="mt-1 block text-xs" :class="balanceMinor === undefined ? 'text-destructive' : 'text-muted-foreground'">
           {{ t('finance.opening_balance_hint') }}
-        </p>
-      </div>
+        </span>
+      </label>
 
     </div>
 
     <template #footer>
-      <div v-if="confirmRemove" class="space-y-2">
-        <p class="text-xs text-muted-foreground">{{ t('finance.delete_account_confirm') }}</p>
+      <div v-if="confirmRemove" class="space-y-3">
+        <p>{{ t('finance.delete_account_confirm') }}</p>
         <div class="flex items-center gap-2">
-          <UiButton variant="ghost" size="sm" class="flex-1 h-10" @click="confirmRemove = false">
+          <UiButton type="button" variant="ghost" class="h-11 flex-1" @click="confirmRemove = false">
             {{ t('common.cancel') }}
           </UiButton>
-          <UiButton
-            variant="destructive"
-            size="sm"
-            class="flex-1 h-10 text-white"
-            @click="remove"
-          >{{ t('common.delete') }}</UiButton>
+          <UiButton type="button" variant="destructive" class="h-11 flex-1" @click="remove">
+            {{ t('common.delete') }}
+          </UiButton>
         </div>
       </div>
       <div v-else class="flex items-center gap-2">
         <UiButton
           v-if="account"
+          type="button"
           variant="ghost"
-          size="sm"
-          class="text-destructive hover:text-destructive hover:bg-destructive/10"
+          class="h-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
           @click="confirmRemove = true"
         >{{ t('common.delete') }}</UiButton>
-        <UiButton size="sm" class="flex-1 h-10" :disabled="!canSave" @click="save">
+        <UiButton type="button" class="h-11 flex-1" :disabled="!canSave" @click="save">
           {{ account ? t('common.save') : t('common.add') }}
         </UiButton>
       </div>
