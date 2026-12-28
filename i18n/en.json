@@ -91,7 +91,8 @@
     "plus_item_voice": "Unlimited voice capture",
     "plus_item_digest": "Reminders and a weekly review",
     "plus_note": "First 14 days free, no card needed. You only need the subscription if you want sync; everything else stays as it is.",
-    "footer_tagline": "A calm planner for every day"
+    "footer_tagline": "A calm planner for every day",
+    "footer_licenses": "Licenses"
   },
   "nav": {
     "today": "Today",
@@ -180,6 +181,7 @@
     "passkey_synced": "Synced",
     "passkey_duplicate": "This device already has a passkey for your account.",
     "logout": "Sign out",
+    "licenses": "Licenses and open source",
     "nav_tabs": "Navigation tabs",
     "currency": "Currency",
     "currency_hint": "Display only — switching does not convert existing amounts",
@@ -375,8 +377,17 @@
       "mic_denied": "Microphone access is blocked. Allow it in your browser settings or type instead.",
       "mic_unavailable": "Microphone unavailable. You can type instead.",
       "nothing_heard": "Didn't hear anything — try again.",
-      "transcription_failed": "Couldn't transcribe that. Try again or type it.",
-      "busy": "Transcription is overloaded right now. Try again in a minute or type instead."
+      "transcription_failed": "Couldn't transcribe that. Try again or type it."
+    },
+    "model": {
+      "title": "Speech recognition model",
+      "offer": "Speech is recognized right on your device — the recording never leaves it. This needs a one-time model download (≈{mb} MB); after that it works offline too.",
+      "download": "Download ({mb} MB)",
+      "later": "Not now",
+      "downloading": "Downloading the model… {percent}%",
+      "failed": "Couldn't download the model. Check your connection and try again.",
+      "notice": "The speech recognizer is free software based on TinyASR (© Dmytro Karaush and other authors). It is licensed under the GNU GPL v3 or any later version, without any warranty; you may redistribute it under that license.",
+      "license": "License and source code"
     }
   },
   "task": {
@@ -593,5 +604,35 @@
       "freelance": "Freelance",
       "other_income": "Other income"
     }
+  },
+  "licenses": {
+    "title": "Licenses and open source",
+    "intro": "Daylik is proprietary software, except for the components on this page. Daylik sends them to your browser, and they are distributed under their own licenses. Daylik's terms do not limit the rights these licenses give you: you may copy, study, modify and redistribute these components under their terms.",
+    "warranty": "These programs are distributed in the hope that they will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the license texts for details.",
+    "recognizer_title": "Daylik speech recognizer",
+    "recognizer_body": "A separate free program that recognizes speech right in your browser using TinyASR; the recording is not sent anywhere. The Daylik app only starts it and exchanges messages with it — audio in, text out.",
+    "daylik_authors": "the Daylik authors",
+    "copyright": "Copyright",
+    "license": "License",
+    "or_later": "or any later version",
+    "or": "or",
+    "source": "Source code",
+    "project": "Project",
+    "files": "Files your browser receives",
+    "and_contributors": "and the other TinyASR contributors",
+    "tinyasr_body": "Speech recognition library and model (English, Russian, Ukrainian). Used unmodified, commit {commit}.",
+    "source_mirror": "Source code on our server (archive)",
+    "source_upstream": "Source code in the project repository at this commit",
+    "source_build": "WebAssembly build script (web/build.sh)",
+    "source_checkpoint": "The model in its form for modification (float32 checkpoint)",
+    "source_training": "Model training and export scripts",
+    "source_promise": "The source code at these links stays available for as long as Daylik distributes these files.",
+    "silero_body": "Voice activity detection model (Silero VAD), shipped with TinyASR. Used unmodified.",
+    "rust_title": "Rust standard library",
+    "rust_body": "Compiled into TinyASR's WebAssembly files.",
+    "data_title": "Training data",
+    "data_body": "The TinyASR models were trained primarily on the YODAS v3 dataset (ESPnet), built from YouTube audio licensed under",
+    "data_card": "Dataset card",
+    "notice_file": "The same information sits next to the files:"
   }
 }

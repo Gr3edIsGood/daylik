@@ -15,6 +15,10 @@ dist
 # Node
 node_modules
 
+# Speech recognizer binaries and published sources (scripts/fetch-asr.mjs, scripts/pack-recognizer.mjs)
+public/asr
+public/oss
+
 # Logs
 *.log
 

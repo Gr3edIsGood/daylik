@@ -1,11 +1,12 @@
 # Daylik — https://dayliker.com
-# Only the landing routes are public; everything else sits behind
-# authentication and renders the same SPA shell, so it is excluded to avoid
-# duplicate content.
+# Only the landing routes and the license notices are public; everything else
+# sits behind authentication and renders the same SPA shell, so it is excluded
+# to avoid duplicate content.
 
 User-agent: *
 Allow: /$
 Allow: /welcome
+Allow: /licenses
 Disallow: /api/
 Disallow: /auth
 Disallow: /finance

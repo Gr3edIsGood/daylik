@@ -156,6 +156,8 @@ export default defineNuxtConfig({
     routeRules: {
       // Service worker must never be cached — Cloudflare or any CDN
       '/sw.js': { headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' } },
+      // Speech recognizer files: the path carries the TinyASR version, so they never change.
+      '/asr/**': { headers: { 'Cache-Control': 'public, max-age=31536000, immutable' } },
       // Crawl directives are cheap to re-fetch but should not go stale for long.
       '/robots.txt': { headers: { 'Cache-Control': 'public, max-age=3600' } },
       '/sitemap.xml': { headers: { 'Cache-Control': 'public, max-age=3600' } },
