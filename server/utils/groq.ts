@@ -2,15 +2,15 @@ import OpenAI from 'openai'
 import type { ChatFn } from './assistant'
 
 /**
- * Groq (OpenAI-compatible) access for the assistant and speech-to-text.
+ * Groq (OpenAI-compatible) access for the assistant. Speech is recognized on
+ * the user's device (app/lib/recognizer), so audio never reaches the server.
  *
  * Models are configuration, not code: Groq retires models (llama-3.3-70b-
  * versatile started returning 404 and every voice request silently fell back
- * to a regex parser), so a retirement is fixed by changing AI_MODEL /
- * AI_STT_MODEL, and failures surface as errors instead of a fake answer.
+ * to a regex parser), so a retirement is fixed by changing AI_MODEL, and
+ * failures surface as errors instead of a fake answer.
  */
 export const ASSISTANT_MODEL = process.env.AI_MODEL || 'openai/gpt-oss-120b'
-export const STT_MODEL = process.env.AI_STT_MODEL || 'whisper-large-v3-turbo'
 
 let client: OpenAI | null = null
 

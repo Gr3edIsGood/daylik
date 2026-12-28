@@ -244,7 +244,10 @@ const plusItems = computed(() => [
       <div class="mx-auto flex w-full max-w-[1080px] flex-wrap items-center gap-5 px-6 min-[900px]:px-7">
         <span class="font-bold tracking-[-0.02em] text-foreground">Daylik</span>
         <span>{{ t('landing.footer_tagline') }}</span>
-        <NuxtLink to="/auth" class="text-primary transition-colors hover:text-foreground min-[900px]:ml-auto">
+        <NuxtLink to="/licenses" class="transition-colors hover:text-foreground min-[900px]:ml-auto">
+          {{ t('landing.footer_licenses') }}
+        </NuxtLink>
+        <NuxtLink to="/auth" class="text-primary transition-colors hover:text-foreground">
           {{ t('landing.cta_open') }}
         </NuxtLink>
       </div>

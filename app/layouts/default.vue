@@ -475,6 +475,11 @@ watch(() => navConfig.value.showFinance, (on) => {
             <p class="text-xs text-muted-foreground mt-2">{{ t('settings.currency_hint') }}</p>
           </div>
 
+          <!-- Open-source licenses: also the speech recognizer's GPLv3 legal notices -->
+          <UiButton as-child variant="outline" class="w-full">
+            <NuxtLink to="/licenses" @click="showSettings = false">{{ t('settings.licenses') }}</NuxtLink>
+          </UiButton>
+
           <!-- Sign out -->
           <UiButton variant="outline" class="w-full gap-2 text-destructive hover:text-destructive" @click="logout">
             <LogOut :size="15" /> {{ t('settings.logout') }}

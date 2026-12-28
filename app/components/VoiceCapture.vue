@@ -2,6 +2,15 @@
 import { ArrowUp, Check, LoaderCircle, MessageCircleQuestion, Mic, Pencil, Square } from '@lucide/vue'
 import { ASSISTANT_LIMITS } from '#shared/assistant'
 import { SpeechError, type SpeechErrorCode } from '~/composables/useSpeech'
+import {
+  asrDownloadBytes,
+  asrDownloadFailed,
+  asrModelState,
+  asrProgress,
+  cancelAsrDownload,
+  checkAsrModel,
+  downloadAsrModel,
+} from '~/lib/speechRecognizer'
 
 /**
  * Conversational capture: the user speaks or types, the assistant answers and
@@ -17,15 +26,14 @@ const { t, locale } = useI18n()
 const assistant = useAssistant()
 const { phase, messages, draft, selected, error, needsAnswer, missingAccount, canApply, selectedCount, canUndo } = assistant
 const speech = useSpeech()
-const { recording, seconds } = speech
+const { recording, recognizing: transcribing, seconds } = speech
 
 const composer = ref('')
 const composerRef = ref<{ $el: HTMLTextAreaElement } | null>(null)
 const scroller = ref<HTMLElement | null>(null)
 
-/** A record() call is pending: recording, then transcribing. */
+/** A record() call is pending: opening the mic, recording, then transcribing. */
 const listening = ref(false)
-const transcribing = computed(() => listening.value && !recording.value)
 const speechError = ref<SpeechErrorCode | null>(null)
 const busy = computed(() => phase.value !== 'idle' || listening.value)
 
@@ -115,9 +123,24 @@ function editLast() {
 }
 
 // ── Voice input ──────────────────────────────────────────────────────────────
+// Speech is recognized on the device; the text lands in the composer, and
+// nothing leaves the device until the user sends it.
+
+/** The user tapped the mic before the recognition model was on the device. */
+const modelOffer = ref(false)
+const downloadMb = computed(() => Math.round(asrDownloadBytes.value / 1e6))
+const downloadPercent = computed(() => Math.round(asrProgress.value * 100))
+
+if (speech.isSupported) onMounted(checkAsrModel)
 
 async function startRecording() {
   if (busy.value) return
+  await checkAsrModel()
+  if (asrModelState.value !== 'ready') {
+    modelOffer.value = true
+    return
+  }
+  modelOffer.value = false
   stopSpeaking()
   speechError.value = null
   error.value = null
@@ -134,7 +157,7 @@ async function startRecording() {
   finally {
     listening.value = false
   }
-  await runTurn(transcript)
+  restoreToComposer(transcript)
 }
 
 // ── Spoken replies ───────────────────────────────────────────────────────────
@@ -358,6 +381,37 @@ onBeforeUnmount(() => {
           <UiButton variant="ghost" class="h-10" @click="transcribing ? speech.cancel() : cancelTurn()">
             {{ t('common.cancel') }}
           </UiButton>
+        </div>
+
+        <div
+          v-if="modelOffer && asrModelState !== 'ready'"
+          class="space-y-2 rounded-2xl border border-border bg-muted/40 p-3"
+          role="region"
+          :aria-label="t('voice.model.title')"
+        >
+          <template v-if="asrModelState === 'downloading'">
+            <div class="flex items-center gap-2" role="status">
+              <span class="flex-1 text-sm">{{ t('voice.model.downloading', { percent: downloadPercent }) }}</span>
+              <UiButton variant="ghost" class="h-10" @click="cancelAsrDownload()">{{ t('common.cancel') }}</UiButton>
+            </div>
+            <UiProgress :model-value="downloadPercent" class="h-2" />
+          </template>
+          <template v-else>
+            <p class="text-sm">{{ t('voice.model.offer', { mb: downloadMb }) }}</p>
+            <p v-if="asrDownloadFailed" role="alert" class="text-sm text-destructive">{{ t('voice.model.failed') }}</p>
+            <div class="flex items-center gap-2">
+              <UiButton class="h-10" :disabled="asrModelState === 'checking'" @click="downloadAsrModel()">
+                {{ t('voice.model.download', { mb: downloadMb }) }}
+              </UiButton>
+              <UiButton variant="ghost" class="h-10" @click="modelOffer = false">{{ t('voice.model.later') }}</UiButton>
+            </div>
+            <!-- GPLv3 "Appropriate Legal Notices": copyright, no warranty, the right to redistribute, where the license is.
+                 A new tab, so the conversation in this sheet survives. -->
+            <p class="text-xs leading-relaxed text-muted-foreground">
+              {{ t('voice.model.notice') }}
+              <a href="/licenses" target="_blank" rel="noopener" class="underline">{{ t('voice.model.license') }}</a>
+            </p>
+          </template>
         </div>
 
         <div v-if="errorText" role="alert" class="flex items-center gap-2 text-sm text-destructive">
