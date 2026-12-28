@@ -13,6 +13,9 @@ services:
     environment:
       - NODE_ENV=production
       - NITRO_PORT=3000
+      # nuxt-auth-utils 0.6 reads NUXT_APP_SECRET (formerly NUXT_SESSION_PASSWORD);
+      # fall back to the old variable until the server's .env gets the new one.
+      - NUXT_APP_SECRET=${NUXT_APP_SECRET:-${NUXT_SESSION_PASSWORD}}
   # TLS origin for Cloudflare (host port 8443): terminates HTTPS, proxies to daylik
   nginx:
     image: nginx:1.27-alpine
