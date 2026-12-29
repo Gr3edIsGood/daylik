@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { addMonths } from '#shared/dates'
 import { localDateKey } from '~/lib/money'
 import type { Task, TaskStatus } from '~/types'
 
@@ -7,8 +8,8 @@ function nextRecurrenceDate(dueDate: string | undefined, recurrence: string): st
   switch (recurrence) {
     case 'daily':   d.setDate(d.getDate() + 1); break
     case 'weekly':  d.setDate(d.getDate() + 7); break
-    case 'monthly': d.setMonth(d.getMonth() + 1); break
-    case 'yearly':  d.setFullYear(d.getFullYear() + 1); break
+    case 'monthly': return addMonths(localDateKey(d), 1)
+    case 'yearly':  return addMonths(localDateKey(d), 12)
   }
   return localDateKey(d)
 }
