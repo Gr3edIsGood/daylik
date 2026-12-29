@@ -41,7 +41,8 @@
 
 :root {
   --btn-press-depth: 3px;
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);         /* entering, leaving, feedback */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);     /* moving from one place to another */
 
   /* Green means "act", "done" or "now". Red means late or destructive. */
   --background:             oklch(1 0 0);

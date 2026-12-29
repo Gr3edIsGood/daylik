@@ -1,68 +1,133 @@
 <script setup lang="ts">
-// Decorative miniatures of the three project views for the landing page.
-// Purely presentational: no text, no data, so screen readers skip them and the
-// surrounding card copy carries the meaning.
-const props = defineProps<{ kind: 'flow' | 'path' | 'board' }>()
+import { useIntersectionObserver } from '@vueuse/core'
 
-// Flow: widths shrink downwards so the eye reads "now on top, later below".
-const flowBars = [
-  { width: '88%', class: 'h-3.5 bg-primary/60' },
-  { width: '70%', class: 'h-[9px] bg-input' },
-  { width: '54%', class: 'h-[9px] bg-input' },
-  { width: '44%', class: 'h-[9px] bg-input opacity-60' },
-]
+// Decorative miniatures of the three project views for the landing page. No text
+// and no data, so screen readers skip them and the card copy carries the meaning.
+// Each one takes a step once it is seen, and another on every mouse visit.
+const props = withDefaults(defineProps<{ kind: 'flow' | 'path' | 'board'; delay?: number }>(), { delay: 0 })
 
-// Path: walked stones behind, the current (enlarged) step under your feet, rest ahead.
-const pathStones = [
-  { done: true },
-  { done: true },
-  { done: true, current: true },
-  { done: false },
-  { done: false },
-]
+const step = ref(0)
+function advance() {
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) step.value++
+}
 
-// Board: three status columns, the middle one holding the single active card.
-const boardColumns = [
-  { cards: 2, hi: false },
-  { cards: 1, hi: true },
-  { cards: 2, hi: false },
-]
+const root = ref<HTMLElement | null>(null)
+let timer: ReturnType<typeof setTimeout> | undefined
+const { stop } = useIntersectionObserver(root, ([seen]) => {
+  if (!seen?.isIntersecting) return
+  stop()
+  timer = setTimeout(advance, props.delay)
+}, { threshold: 0.8 })
+onBeforeUnmount(() => clearTimeout(timer))
+
+function onEnter(event: PointerEvent) {
+  if (event.pointerType !== 'mouse') return
+  // Already on its way: a visit before the first step takes its place.
+  stop()
+  clearTimeout(timer)
+  advance()
+}
+
+// Flow: the top bar is finished and leaves, the rest move up. The fifth place is
+// out of sight, where a finished bar turns into the next one at the bottom.
+const flowPlace = (bar: number) => (((bar - step.value) % 5) + 5) % 5
+
+// Path: walked stones behind, the current one under your feet, the rest ahead.
+const pathAt = computed(() => 1 + (step.value % 4))
+
+// Board: the active card visits the columns and lands under the cards already there.
+const COLUMN_CARDS = [1, 1, 2]
+const boardAt = computed(() => step.value % 3)
 </script>
 
 <template>
-  <div class="h-[132px] rounded-2xl border border-border bg-background p-3.5" aria-hidden="true">
-    <div v-if="props.kind === 'flow'" class="flex h-full flex-col justify-center gap-2.5">
-      <div
-        v-for="(bar, i) in flowBars"
-        :key="i"
-        class="rounded-full"
-        :class="bar.class"
-        :style="{ width: bar.width }"
-      />
+  <div ref="root" class="h-[132px] rounded-2xl border border-border bg-background p-3.5" aria-hidden="true" @pointerenter="onEnter">
+    <div v-if="props.kind === 'flow'" class="flow">
+      <div v-for="(_, bar) in 5" :key="bar" class="bar" :class="`place-${flowPlace(bar)}`" />
     </div>
 
-    <div v-else-if="props.kind === 'path'" class="flex h-full flex-col items-center justify-center gap-2.5">
+    <div v-else-if="props.kind === 'path'" class="path">
+      <span class="halo" :style="{ transform: `translateY(${pathAt * 21}px)` }" />
       <span
-        v-for="(stone, i) in pathStones"
+        v-for="(_, i) in 5"
         :key="i"
-        class="rounded-full border-2"
-        :class="[
-          stone.done ? 'border-primary bg-primary' : 'border-input',
-          stone.current ? 'size-[22px] ring-[5px] ring-primary/15' : 'size-[13px]',
-        ]"
+        class="stone"
+        :class="{ done: i <= pathAt }"
+        :style="{ transform: `translateY(${i * 21}px) scale(${i === pathAt ? 1.6 : 1})` }"
       />
     </div>
 
-    <div v-else class="flex h-full gap-2">
-      <div v-for="(col, i) in boardColumns" :key="i" class="flex flex-1 flex-col gap-[7px]">
+    <div v-else class="board">
+      <div v-for="(cards, i) in COLUMN_CARDS" :key="i" class="flex flex-1 flex-col gap-[7px]">
         <div class="h-[9px] w-[60%] rounded-full bg-input" />
-        <div
-          v-for="n in col.cards"
-          :key="n"
-          class="h-[9px] rounded-full"
-          :class="col.hi ? 'bg-primary/60' : 'bg-input'"
-        />
+        <div v-for="n in cards" :key="n" class="h-[9px] rounded-full bg-input" />
       </div>
+      <div
+        class="active-card"
+        :style="{ transform: `translate(calc(${boardAt} * (100% + 8px)), ${(COLUMN_CARDS[boardAt]! + 1) * 16}px)` }"
+      />
     </div>
   </div>
 </template>
+
+<style scoped>
+/* ── Flow ── widths shrink downwards: now on top, later below. */
+.flow { position: relative; height: 74px; margin-top: 14px; }
+.bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 14px;
+  background: var(--input);
+  transition:
+    transform 500ms var(--ease-in-out) 120ms,
+    clip-path 500ms var(--ease-in-out) 120ms,
+    background-color 500ms ease 120ms,
+    opacity 300ms var(--ease-out) 120ms;
+}
+.place-0 { clip-path: inset(0 12% 0 0 round 99px); background: color-mix(in oklab, var(--primary) 60%, transparent); }
+.place-1 { clip-path: inset(2.5px 30% 2.5px 0 round 99px); transform: translateY(21px); }
+.place-2 { clip-path: inset(2.5px 46% 2.5px 0 round 99px); transform: translateY(40px); }
+.place-3 { clip-path: inset(2.5px 56% 2.5px 0 round 99px); transform: translateY(59px); opacity: 0.6; }
+/* Fades where it stands, then waits below for its turn. */
+.place-4 {
+  clip-path: inset(2.5px 56% 2.5px 0 round 99px);
+  transform: translateY(78px);
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out), transform 0s 200ms, clip-path 0s 200ms, background-color 0s 200ms;
+}
+
+/* ── Path ── */
+.path { position: relative; width: 28px; height: 102px; margin: 0 auto; }
+.stone, .halo { position: absolute; border-radius: 50%; }
+.stone {
+  left: 7.5px;
+  top: 2.5px;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--input);
+  background: var(--background);
+  transition: transform 500ms var(--ease-in-out), background-color 300ms ease 200ms, border-color 300ms ease 200ms;
+}
+.stone.done { border-color: var(--primary); background: var(--primary); }
+.halo {
+  left: 0;
+  top: -5px;
+  width: 28px;
+  height: 28px;
+  background: color-mix(in oklab, var(--primary) 15%, transparent);
+  transition: transform 500ms var(--ease-in-out);
+}
+
+/* ── Board ── */
+.board { position: relative; display: flex; gap: 8px; height: 100%; }
+.active-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc((100% - 16px) / 3);
+  height: 9px;
+  border-radius: 99px;
+  background: color-mix(in oklab, var(--primary) 60%, transparent);
+  transition: transform 600ms var(--ease-in-out);
+}
+</style>
