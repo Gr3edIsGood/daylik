@@ -20,6 +20,7 @@ import {
   type TurnRequest,
   type TurnResponse,
 } from '../../shared/assistant'
+import { addMonths } from '../../shared/dates'
 
 // ── Context ───────────────────────────────────────────────────────────────────
 
@@ -76,13 +77,6 @@ export function addDays(isoDate: string, days: number): string {
 
 function weekdayOf(isoDate: string): number {
   return utc(isoDate).getUTCDay()
-}
-
-/** Same day N months later, clamped to the end of a shorter month (Jan 31 + 1 → Feb 28). */
-function addMonths(isoDate: string, months: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number)
-  const lastDay = new Date(Date.UTC(y!, m! - 1 + months + 1, 0)).getUTCDate()
-  return new Date(Date.UTC(y!, m! - 1 + months, Math.min(d!, lastDay))).toISOString().slice(0, 10)
 }
 
 /**
