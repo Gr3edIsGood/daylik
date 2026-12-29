@@ -48,34 +48,32 @@ export const useTasksStore = defineStore('tasks', {
     },
 
     async update(id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>) {
+      const previousStatus = this.items.find((t) => t.id === id)?.status
       await $fetch('/api/db/tasks', { method: 'POST', body: { _action: 'update', id, ...data } })
       const idx = this.items.findIndex((t) => t.id === id)
-      if (idx !== -1) {
-        this.items[idx] = { ...this.items[idx], ...data, updatedAt: new Date().toISOString() }
+      const current = this.items[idx]
+      if (!current) return
+      const task: Task = { ...current, ...data, updatedAt: new Date().toISOString() }
+      this.items[idx] = task
+      // Completing a recurring task → spawn next occurrence from the saved fields
+      if (previousStatus !== 'done' && task.status === 'done' && task.recurrence) {
+        await this.add({
+          projectId:  task.projectId,
+          title:      task.title,
+          description: task.description,
+          status:     'todo',
+          priority:   task.priority,
+          dueDate:    nextRecurrenceDate(task.dueDate, task.recurrence),
+          dueTime:    task.dueTime,
+          labels:     task.labels,
+          notifyTimes: task.notifyTimes,
+          recurrence: task.recurrence,
+        })
       }
     },
 
     async updateStatus(id: string, status: TaskStatus) {
       await this.update(id, { status })
-      // If marking done and task has recurrence → spawn next occurrence
-      if (status === 'done') {
-        const task = this.items.find(t => t.id === id)
-        if (task?.recurrence) {
-          const next = nextRecurrenceDate(task.dueDate, task.recurrence)
-          await this.add({
-            projectId:  task.projectId,
-            title:      task.title,
-            description: task.description,
-            status:     'todo',
-            priority:   task.priority,
-            dueDate:    next,
-            dueTime:    task.dueTime,
-            labels:     task.labels,
-            notifyTimes: task.notifyTimes,
-            recurrence: task.recurrence,
-          })
-        }
-      }
     },
 
     async remove(id: string) {
