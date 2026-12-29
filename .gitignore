@@ -8,9 +8,10 @@ data
 dist
 *.tsbuildinfo
 
-# Local agent instructions and settings
+# Local agent instructions, settings and plans
 /.gitworkflow
 /.claude
+/plans
 
 # Node
 node_modules
