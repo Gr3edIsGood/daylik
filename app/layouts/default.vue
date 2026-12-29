@@ -107,7 +107,7 @@ watch(() => navConfig.value.showFinance, (on) => {
 
     <main class="app-main"><slot /></main>
     <!-- /voice is the assistant itself, a second input there would compete with it -->
-    <LayoutComposer v-if="route.path !== '/voice'" class="app-composer" />
+    <div v-if="route.path !== '/voice'" class="app-composer"><LayoutComposer /></div>
     <LayoutAppNav class="app-nav" />
 
     <!-- ── Global overlays (both breakpoints) ── -->
@@ -350,5 +350,8 @@ watch(() => navConfig.value.showFinance, (on) => {
 
 @media (min-width: 900px) {
   .app { grid-template: "nav main" minmax(0, 1fr) "nav composer" auto / 208px minmax(0, 1fr); }
+  /* Pages are centred: the same gutter on both keeps the composer's edges on the page's. */
+  .app-main, .app-composer { scrollbar-gutter: stable both-edges; }
+  .app-composer { overflow: hidden; }
 }
 </style>

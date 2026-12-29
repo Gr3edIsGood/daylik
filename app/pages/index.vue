@@ -39,6 +39,13 @@ const budget = computed(() => {
     : { over: true,  text: t('finance.budget_over', { amount: money(-left) }) }
 })
 
+// ── Second column ────────────────────────────────────────────────────────────
+// Only when both columns have something to show; otherwise the day stays one centred column.
+const isWide   = useIsWide()
+const hasDay   = computed(() => passed.value.length + upcoming.value.length + untimed.value.length > 0)
+const hasAside = computed(() => overdue.value.length > 0 || showMoney.value)
+const split    = computed(() => isWide.value && hasDay.value && hasAside.value)
+
 // ── Task details ─────────────────────────────────────────────────────────────
 const openedTask    = ref<Task | null>(null)
 const showTaskModal = ref(false)
@@ -51,7 +58,7 @@ function open(entry: DayEntry) {
 </script>
 
 <template>
-  <LayoutPageShell :width="1072">
+  <LayoutPageShell :width="split ? 1072 : 680">
     <div class="lead flex min-h-11 items-center gap-3">
       <h1 class="section-title min-w-0 flex-1">{{ dateLabel }}</h1>
       <p v-if="total" class="flex-none text-muted-foreground">{{ t('today.progress', { done, total }) }}</p>
@@ -77,8 +84,8 @@ function open(entry: DayEntry) {
       </template>
     </section>
 
-    <div class="cols">
-      <div>
+    <div :class="{ split }">
+      <div v-if="hasDay">
         <ol v-if="passed.length || upcoming.length">
           <TodayEntryRow
             v-for="entry in passed"
@@ -115,7 +122,7 @@ function open(entry: DayEntry) {
         </section>
       </div>
 
-      <div class="aside">
+      <div v-if="hasAside">
         <section v-if="overdue.length" class="block-gap">
           <h2 class="section-title pb-1">{{ t('today.overdue') }}</h2>
           <ol>
@@ -180,12 +187,9 @@ function open(entry: DayEntry) {
   .now { padding: 36px 0 44px; }
   .now-title { font-size: 2.5rem; line-height: 1.08; letter-spacing: -0.022em; }
 }
-/* The second column needs room for both the nav and a readable timeline. */
-@media (min-width: 1200px) {
-  .cols { display: grid; grid-template-columns: minmax(0, 680px) minmax(240px, 320px); gap: 0 72px; align-items: start; }
-  .cols > div > :first-child { padding-top: 0; }
-  .money { flex-direction: column; }
-}
+.split { display: grid; grid-template-columns: minmax(0, 680px) minmax(240px, 320px); gap: 0 72px; align-items: start; }
+.split > div > :first-child { padding-top: 0; }
+.split .money { flex-direction: column; }
 @media (hover: hover) and (pointer: fine) {
   .later:hover { color: var(--foreground); }
 }

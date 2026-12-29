@@ -5,7 +5,7 @@ import { ASSISTANT_LIMITS } from '#shared/assistant'
 // The one way to add anything, on every screen. Text and speech both go to the
 // assistant; the plus opens the plain task form, which also works without it.
 const { t } = useI18n()
-const { openVoice, showNewTask } = useAppState()
+const { openVoice, showNewTask, pageWidth } = useAppState()
 
 const text = ref('')
 
@@ -18,7 +18,7 @@ function submit() {
 </script>
 
 <template>
-  <form class="composer" @submit.prevent="submit">
+  <form class="composer" :style="{ '--page-width': `${pageWidth}px` }" @submit.prevent="submit">
     <button type="button" class="action" :aria-label="t('act.newTask')" :title="t('act.newTask')" @click="showNewTask = true">
       <Plus :size="22" aria-hidden="true" />
     </button>
@@ -69,6 +69,7 @@ function submit() {
   color: var(--primary);
 }
 @media (min-width: 900px) {
-  .composer { margin: 12px 56px 24px; max-width: 680px; }
+  /* The same column as the page above it. */
+  .composer { width: min(var(--page-width), 100% - 112px); margin: 12px auto 24px; }
 }
 </style>

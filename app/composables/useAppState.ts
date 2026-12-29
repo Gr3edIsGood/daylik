@@ -10,6 +10,8 @@ export interface VoiceIntent {
 const _showSettings = ref(false)
 const _showVoice    = ref(false)
 const _showNewTask  = ref(false)
+/** Content width of the current page, in px: the composer below it lines up with it. */
+const _pageWidth    = ref(680)
 let voiceIntent: VoiceIntent | null = null
 
 export function useAppState() {
@@ -29,6 +31,7 @@ export function useAppState() {
     showSettings: _showSettings,
     showVoice:    _showVoice,
     showNewTask:  _showNewTask,
+    pageWidth:    _pageWidth,
     openVoice,
     takeVoiceIntent,
   }

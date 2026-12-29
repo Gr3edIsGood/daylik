@@ -1,11 +1,14 @@
 <script setup lang="ts">
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   /** Omit to render the page without the standard header. */
   title?: string
   subtitle?: string
   /** Widest the content may grow, in px. */
   width?: number
 }>(), { title: undefined, subtitle: undefined, width: 680 })
+
+const { pageWidth } = useAppState()
+watchEffect(() => { pageWidth.value = props.width })
 </script>
 
 <template>
@@ -36,7 +39,7 @@ withDefaults(defineProps<{
 .page-head { padding-bottom: 20px; }
 
 @media (min-width: 900px) {
-  .page { --page-x: 56px; padding-top: 36px; padding-bottom: 40px; }
+  .page { --page-x: 56px; margin-inline: auto; padding-top: 36px; padding-bottom: 40px; }
   .page-head { padding-bottom: 28px; }
 }
 </style>
