@@ -16,6 +16,13 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 # allowed via allowBuilds in pnpm-workspace.yaml)
 RUN corepack pnpm install --frozen-lockfile
 
+# Speech recognizer binaries (~36 MB, pinned by SHA-256): their own layer, so a
+# deploy downloads them only when the TinyASR version changes. `pnpm build`
+# below re-verifies them and skips the download.
+COPY scripts/fetch-asr.mjs scripts/tar.mjs scripts/
+COPY app/lib/recognizer/manifest.json app/lib/recognizer/
+RUN node scripts/fetch-asr.mjs
+
 # Copy source and build
 COPY . .
 RUN corepack pnpm build

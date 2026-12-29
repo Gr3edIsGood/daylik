@@ -3,6 +3,8 @@
 .data
 data
 node_modules
+public/asr
+public/oss
 *.log
 .env
 .env.*

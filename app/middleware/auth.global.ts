@@ -2,8 +2,12 @@
 // landing (the only crawlable route, see public/robots.txt) and the sign-in
 // page. A logged-in user has no business on either, so both redirect home.
 const PUBLIC_ROUTES = ['/welcome', '/auth']
+// Open to everyone, signed in or not: the license notices must be reachable
+// from the landing and from inside the app (GPLv3 legal notices).
+const OPEN_ROUTES = ['/licenses']
 
 export default defineNuxtRouteMiddleware(async (to) => {
+  if (OPEN_ROUTES.includes(to.path)) return
   const { loggedIn, fetch: refreshSession } = useUserSession()
 
   // With ssr: false (SPA), the session hasn't been fetched yet on initial page load.

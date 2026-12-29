@@ -3,6 +3,9 @@
 
 const PRECACHE = __WB_MANIFEST || []
 const CACHE = 'daylik-v4'
+// The speech model (~35 MB) has its own versioned cache, managed by the app
+// (app/lib/asr/assets.ts): an app release must not make users download it again.
+const ASR_CACHE_PREFIX = 'daylik-asr-'
 
 // ── Install: precache app shell + take over immediately ──────────────────────
 self.addEventListener('install', (event) => {
@@ -20,7 +23,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && !k.startsWith(ASR_CACHE_PREFIX)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
       .then(() =>
         // Tell all open tabs to reload so they pick up the fresh JS/CSS
