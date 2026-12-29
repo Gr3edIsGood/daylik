@@ -87,13 +87,6 @@ export interface RoutineCompletion {
   date: string
 }
 
-export interface RoutineStreak {
-  routineId: string
-  current: number
-  longest: number
-  lastDate?: string
-}
-
 // ─── Contacts (CRM) ──────────────────────────────────────────────────────────
 
 export type ContactRelationship = 'friend' | 'family' | 'colleague' | 'client' | 'mentor' | 'other'
@@ -262,7 +255,3 @@ export const CONTACT_COLORS = [
 ]
 
 export const ALL_DAYS: RepeatDay[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
-
-export const DAY_LABELS: Record<RepeatDay, string> = {
-  mon: 'M', tue: 'T', wed: 'W', thu: 'T', fri: 'F', sat: 'S', sun: 'S',
-}

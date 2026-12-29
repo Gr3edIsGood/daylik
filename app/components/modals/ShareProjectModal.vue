@@ -72,7 +72,7 @@ async function revoke(shareId: string) {
 
       <!-- Permission toggle -->
       <div>
-        <label class="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 block">
+        <label class="text-xs text-muted-foreground mb-2 block">
           {{ t('share.permission_label') }}
         </label>
         <div class="flex gap-2">
@@ -91,16 +91,16 @@ async function revoke(shareId: string) {
                 :class="permission === p ? 'border-primary' : 'border-muted-foreground/40'">
                 <span v-if="permission === p" class="w-1.5 h-1.5 rounded-full bg-primary" />
               </span>
-              <span class="text-[13px] font-semibold">{{ t(`share.permission.${p}`) }}</span>
+              <span class="text-xs font-semibold">{{ t(`share.permission.${p}`) }}</span>
             </div>
-            <p class="text-[11.5px] leading-snug pl-5 text-muted-foreground">{{ t(`share.permission.${p}_desc`) }}</p>
+            <p class="text-xs leading-snug pl-5 text-muted-foreground">{{ t(`share.permission.${p}_desc`) }}</p>
           </button>
         </div>
       </div>
 
       <!-- Invite link section -->
       <div>
-        <label class="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 block">
+        <label class="text-xs text-muted-foreground mb-2 block">
           {{ t('share.invite_link') }}
         </label>
 
@@ -110,7 +110,7 @@ async function revoke(shareId: string) {
             <span class="truncate">{{ linkUrl(pendingShare.token) }}</span>
           </div>
           <button
-            class="shrink-0 h-10 px-3 rounded-xl border border-border bg-card text-sm font-semibold hover:bg-muted transition-colors"
+            class="shrink-0 h-10 px-3 rounded-xl border border-border bg-card text-base font-semibold hover:bg-muted transition-colors"
             @click="copyText(linkUrl(pendingShare.token))"
           >
             {{ copied ? t('share.copied') : t('share.copy') }}
@@ -125,7 +125,7 @@ async function revoke(shareId: string) {
         <!-- Generate button (no pending link yet) -->
         <button
           v-else
-          class="w-full flex items-center justify-center gap-2 h-10 rounded-xl border border-dashed border-primary/50 text-primary text-sm font-semibold hover:bg-primary/5 transition-colors"
+          class="w-full flex items-center justify-center gap-2 h-10 rounded-xl border border-dashed border-primary/50 text-primary text-base font-semibold hover:bg-primary/5 transition-colors"
           :disabled="generating"
           @click="generateLink"
         >
@@ -140,7 +140,7 @@ async function revoke(shareId: string) {
 
       <!-- Members list -->
       <div v-if="acceptedMembers.length || loading">
-        <label class="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 block">
+        <label class="text-xs text-muted-foreground mb-2 block">
           {{ t('share.members') }}
         </label>
 
@@ -155,12 +155,12 @@ async function revoke(shareId: string) {
             class="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-secondary"
           >
             <!-- Avatar placeholder -->
-            <div class="w-8 h-8 rounded-full bg-primary/15 flex items-center justify-center text-primary text-sm font-bold flex-none">
+            <div class="w-8 h-8 rounded-full bg-primary/15 flex items-center justify-center text-primary text-base font-semibold flex-none">
               {{ (s.sharedWithName ?? '?').slice(0, 1).toUpperCase() }}
             </div>
             <div class="flex-1 min-w-0">
-              <p class="text-sm font-semibold truncate">{{ s.sharedWithName ?? t('share.unknown_user') }}</p>
-              <p class="text-[11.5px] text-muted-foreground">{{ t(`share.permission.${s.permission}`) }}</p>
+              <p class="text-base font-semibold truncate">{{ s.sharedWithName ?? t('share.unknown_user') }}</p>
+              <p class="text-xs text-muted-foreground">{{ t(`share.permission.${s.permission}`) }}</p>
             </div>
             <button
               class="shrink-0 text-xs text-muted-foreground hover:text-destructive transition-colors px-2 py-1 rounded-lg hover:bg-destructive/10"
@@ -170,7 +170,7 @@ async function revoke(shareId: string) {
         </div>
       </div>
 
-      <p v-if="!loading && !acceptedMembers.length" class="text-sm text-muted-foreground text-center py-1">
+      <p v-if="!loading && !acceptedMembers.length" class="text-base text-muted-foreground text-center py-1">
         {{ t('share.no_members') }}
       </p>
 

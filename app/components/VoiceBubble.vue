@@ -56,7 +56,7 @@ function close() {
         >
           <!-- Header -->
           <div class="sticky top-0 bg-background/90 backdrop-blur border-b border-border px-4 pt-safe pb-4 flex items-center justify-between">
-            <h2 class="text-lg font-semibold">{{ t('voice.title') }}</h2>
+            <h2 class="text-base font-semibold">{{ t('voice.title') }}</h2>
             <button
               class="w-8 h-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
               @click="close"

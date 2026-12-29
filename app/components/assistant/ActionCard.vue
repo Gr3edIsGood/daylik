@@ -33,8 +33,8 @@ const { categoryLabel, accountLabel } = useFinanceLabels()
 const { money } = useCurrency()
 
 const DAYS = RepeatDaySchema.options
-const SELECT_CLASS = 'h-10 w-full rounded-[13px] border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
-const LABEL_CLASS = 'mb-1 block text-xs font-medium text-muted-foreground'
+const SELECT_CLASS = 'h-10 w-full rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
+const LABEL_CLASS = 'mb-1 block text-xs text-muted-foreground'
 
 function patch(p: Partial<DraftAction>) {
   emit('update', p)
@@ -79,11 +79,7 @@ const typeVariant = computed(() => {
   }
 })
 
-/** Monday-first short weekday names in the UI locale (2024-01-01 is a Monday). */
-const dayLabels = computed(() => {
-  const fmt = new Intl.DateTimeFormat(locale.value === 'en' ? 'en-US' : 'ru-RU', { weekday: 'short' })
-  return Object.fromEntries(DAYS.map((d, i) => [d, fmt.format(new Date(2024, 0, 1 + i))])) as Record<typeof DAYS[number], string>
-})
+const dayLabels = useWeekdayLabels()
 
 function minutesText(m: number): string {
   if (m % 1440 === 0) return t('voice.unit_day', { n: m / 1440 })
@@ -108,7 +104,7 @@ const projectOptions = computed(() => {
   const options = [
     ...props.draftProjects,
     ...projectsStore.items
-      .filter(p => p.sharePermission !== 'view' && p.name !== 'Inbox')
+      .filter(p => p.sharePermission !== 'view' && !isInbox(p))
       .map(p => ({ id: p.id, name: p.name })),
   ]
   // Keep a reference the server already accepted selectable even if it falls outside the filter.
@@ -287,7 +283,7 @@ const showAccount = computed(() =>
 
         <!-- Task change -->
         <template v-else-if="action.type === 'update_task'">
-          <p class="text-sm font-medium break-words">{{ t('voice.update_title', { title: action.taskTitle }) }}</p>
+          <p class="text-base break-words">{{ t('voice.update_title', { title: action.taskTitle }) }}</p>
           <label v-if="action.changes.dueDate !== undefined" class="block">
             <span :class="LABEL_CLASS">{{ t('task.due_date') }}</span>
             <UiInput
@@ -297,7 +293,7 @@ const showAccount = computed(() =>
             />
             <span v-if="action.changes.dueDate === null" class="mt-1 block text-xs text-muted-foreground">{{ t('voice.cleared') }}</span>
           </label>
-          <dl v-if="changeRows.length" class="space-y-1 text-sm">
+          <dl v-if="changeRows.length" class="space-y-1 text-base">
             <div v-for="row in changeRows" :key="row.key" class="flex gap-2">
               <dt class="shrink-0 text-muted-foreground">{{ row.label }}:</dt>
               <dd class="min-w-0 break-words">{{ row.text }}</dd>
@@ -321,8 +317,8 @@ const showAccount = computed(() =>
               v-for="d in DAYS"
               :key="d"
               type="button"
-              class="press-subtle h-10 min-w-0 rounded-xl border text-xs font-medium"
-              :class="action.repeatDays.includes(d) ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background text-muted-foreground'"
+              class="press-subtle h-10 min-w-0 rounded-xl border text-xs"
+              :class="action.repeatDays.includes(d) ? 'bg-foreground text-background border-foreground' : 'border-input bg-background text-muted-foreground'"
               :aria-pressed="action.repeatDays.includes(d)"
               @click="toggleDay(d)"
             >
@@ -364,7 +360,7 @@ const showAccount = computed(() =>
 
         <!-- Note -->
         <template v-else-if="action.type === 'create_note'">
-          <p v-if="action.title" class="text-sm font-medium break-words">{{ action.title }}</p>
+          <p v-if="action.title" class="text-base break-words">{{ action.title }}</p>
           <UiTextarea
             :key="`content-${resetKey}`"
             :model-value="action.content"
@@ -417,7 +413,7 @@ const showAccount = computed(() =>
             <label v-if="showAccount" class="col-span-2 min-w-0">
               <span :class="LABEL_CLASS">{{ t('finance.account') }}</span>
               <select
-                :class="[SELECT_CLASS, { 'border-amber-500': !action.accountId }]"
+                :class="[SELECT_CLASS, { 'border-destructive': !action.accountId }]"
                 :value="action.accountId ?? ''"
                 @change="patch({ accountId: value($event) || null })"
               >

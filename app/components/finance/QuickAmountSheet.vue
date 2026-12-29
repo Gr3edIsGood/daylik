@@ -3,7 +3,7 @@
  * Quick money entry — the primary path into the finance module.
  *
  * Optimized for "type amount → tap category → done": the numpad and the
- * category grid sit next to each other and the submit button lights up the
+ * category chips sit next to each other and the submit button lights up the
  * moment the payload is valid. Nothing here talks to the store beyond reading
  * categories/accounts for display; the page owns persistence, so the sheet can
  * close instantly without a spinner.
@@ -159,8 +159,17 @@ function submit() {
   reset()
 }
 
-const CHIP_ON  = 'bg-primary text-primary-foreground border-primary'
-const CHIP_OFF = 'bg-secondary text-secondary-foreground border-transparent hover:bg-muted'
+/** Sign carries the direction — amounts themselves are always stored positive. */
+const SIGNS: Record<TransactionKind, string> = { expense: '−', income: '+', transfer: '' }
+
+const amountClass = computed(() => {
+  if (!raw.value) return 'text-muted-foreground'
+  return kind.value === 'income' ? 'text-primary' : ''
+})
+
+const CHIP_ON  = 'border-foreground bg-foreground text-background'
+const CHIP_OFF = 'border-input hover:bg-secondary'
+const PAD_KEY  = 'press-subtle grid h-12 place-items-center rounded-md bg-secondary font-semibold hover:bg-muted'
 </script>
 
 <template>
@@ -168,91 +177,83 @@ const CHIP_OFF = 'bg-secondary text-secondary-foreground border-transparent hove
     <UiSheetContent
       :side="isDesktop ? 'right' : 'bottom'"
       class="flex flex-col gap-0 p-0"
+      :class="isDesktop ? '' : 'rounded-t-3xl'"
       :style="isDesktop
-        ? 'width:440px;max-width:94vw'
-        : 'max-height:94dvh;border-top-left-radius:20px;border-top-right-radius:20px'"
+        ? 'width:440px;max-width:94vw;box-shadow:var(--shadow-pop)'
+        : 'max-height:94dvh;box-shadow:var(--shadow-pop)'"
     >
-      <UiSheetHeader class="flex-shrink-0 px-5 pt-5 pb-3">
-        <UiSheetTitle class="text-base font-bold tracking-tight">{{ transaction ? t('common.edit') : t('finance.add') }}</UiSheetTitle>
+      <UiSheetHeader class="flex-none px-5 pb-3 pt-5 text-left">
+        <UiSheetTitle class="text-base font-semibold">{{ transaction ? t('common.edit') : t('finance.add') }}</UiSheetTitle>
       </UiSheetHeader>
 
       <!-- Amount — the focal point -->
-      <div class="flex-shrink-0 px-5 pb-3">
-        <div
-          class="flex items-baseline justify-center gap-1 tabular-nums"
-          :class="raw ? '' : 'text-muted-foreground/40'"
-        >
-          <span v-if="kind === 'expense'" class="text-2xl font-semibold">−</span>
-          <span v-else-if="kind === 'income'" class="text-2xl font-semibold text-green-600 dark:text-green-400">+</span>
-          <span
-            class="text-[40px] leading-none font-bold tracking-tight"
-            :class="kind === 'income' && raw ? 'text-green-600 dark:text-green-400' : ''"
-          >{{ displayAmount }}</span>
-        </div>
-      </div>
+      <p
+        class="flex-none px-5 pb-1 text-title font-semibold [overflow-wrap:anywhere]"
+        :class="amountClass"
+      >{{ SIGNS[kind] }}{{ displayAmount }}</p>
 
-      <!-- Kind — segmented -->
-      <div class="flex-shrink-0 px-5 pb-3">
-        <div class="flex gap-1 rounded-full bg-secondary p-1">
-          <button
-            v-for="k in KINDS"
-            :key="k"
-            class="flex-1 h-8 rounded-full text-xs font-semibold transition-colors"
-            :class="kind === k ? 'bg-card text-foreground shadow-[var(--shadow-card)]' : 'text-muted-foreground hover:text-foreground'"
-            @click="kind = k"
-          >{{ t(`finance.kinds.${k}`) }}</button>
-        </div>
+      <div class="tab-strip flex-none px-5">
+        <button
+          v-for="k in KINDS"
+          :key="k"
+          type="button"
+          :aria-pressed="kind === k"
+          @click="kind = k"
+        >{{ t(`finance.kinds.${k}`) }}</button>
       </div>
 
       <!-- Scrollable middle: category / accounts / date / note -->
-      <div class="flex-1 min-h-0 overflow-y-auto px-5 pb-3 space-y-4" style="-webkit-overflow-scrolling: touch">
+      <div class="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4" style="-webkit-overflow-scrolling: touch">
 
-        <!-- Category grid — a transfer moves money between accounts, it has no category -->
-        <div v-if="!isTransfer">
-          <label class="text-xs font-medium text-muted-foreground mb-2 block">
+        <!-- A transfer moves money between accounts, it has no category -->
+        <div v-if="!isTransfer" role="group" :aria-label="t('finance.category')">
+          <p class="mb-2 text-xs text-muted-foreground" aria-hidden="true">
             {{ categoryId ? t('finance.category') : t('finance.pick_category') }}
-          </label>
-          <div class="grid grid-cols-4 gap-2">
+          </p>
+          <div class="flex flex-wrap gap-2">
             <button
               v-for="c in categories"
               :key="c.id"
-              class="flex flex-col items-center justify-center gap-1 rounded-xl border py-2 transition-colors"
-              :class="categoryId === c.id ? 'border-primary bg-primary/10' : 'border-transparent bg-secondary hover:bg-muted'"
+              type="button"
+              class="inline-flex h-11 max-w-full items-center gap-2 rounded-md border px-3 transition-colors"
+              :class="categoryId === c.id ? CHIP_ON : CHIP_OFF"
+              :aria-pressed="categoryId === c.id"
               @click="pickCategory(c.id)"
             >
-              <span
-                class="flex items-center justify-center w-8 h-8 rounded-full text-base"
-                :style="{ background: `${c.color}22` }"
-              >{{ c.icon }}</span>
-              <span class="text-[10px] font-medium leading-tight text-center line-clamp-2">{{ categoryLabel(c) }}</span>
+              <span class="flex-none" aria-hidden="true">{{ c.icon }}</span>
+              <span class="truncate">{{ categoryLabel(c) }}</span>
             </button>
           </div>
         </div>
 
         <!-- Accounts -->
-        <div v-if="accounts.length">
-          <label class="text-xs font-medium text-muted-foreground mb-2 block">
+        <div v-if="accounts.length" role="group" :aria-label="isTransfer ? t('finance.account_from') : t('finance.account')">
+          <p class="mb-2 text-xs text-muted-foreground" aria-hidden="true">
             {{ isTransfer ? t('finance.account_from') : t('finance.account') }}
-          </label>
-          <div class="flex gap-2 overflow-x-auto pb-0.5 scrollbar-none -mx-1 px-1">
+          </p>
+          <div class="scrollbar-none -mx-5 flex gap-2 overflow-x-auto px-5 py-0.5">
             <button
               v-for="a in accounts"
               :key="a.id"
-              class="shrink-0 inline-flex items-center h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+              type="button"
+              class="h-11 max-w-60 flex-none truncate rounded-md border px-3 transition-colors"
               :class="accountId === a.id ? CHIP_ON : CHIP_OFF"
+              :aria-pressed="accountId === a.id"
               @click="accountId = a.id"
             >{{ accountLabel(a) }}</button>
           </div>
         </div>
 
-        <div v-if="isTransfer && accounts.length">
-          <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('finance.account_to') }}</label>
-          <div class="flex gap-2 overflow-x-auto pb-0.5 scrollbar-none -mx-1 px-1">
+        <div v-if="isTransfer && accounts.length" role="group" :aria-label="t('finance.account_to')">
+          <p class="mb-2 text-xs text-muted-foreground" aria-hidden="true">{{ t('finance.account_to') }}</p>
+          <div class="scrollbar-none -mx-5 flex gap-2 overflow-x-auto px-5 py-0.5">
             <button
               v-for="a in accounts"
               :key="a.id"
-              class="shrink-0 inline-flex items-center h-8 rounded-full px-3 text-xs font-medium border transition-colors disabled:opacity-40"
+              type="button"
+              class="h-11 max-w-60 flex-none truncate rounded-md border px-3 transition-colors disabled:opacity-40"
               :class="toAccountId === a.id ? CHIP_ON : CHIP_OFF"
+              :aria-pressed="toAccountId === a.id"
               :disabled="a.id === accountId"
               @click="toAccountId = a.id"
             >{{ accountLabel(a) }}</button>
@@ -260,47 +261,38 @@ const CHIP_OFF = 'bg-secondary text-secondary-foreground border-transparent hove
         </div>
 
         <!-- Date / note -->
-        <div class="flex gap-2" style="gap:8px">
-          <div class="w-[45%] overflow-hidden" style="min-width:0">
-            <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('finance.date') }}</label>
-            <UiInput v-model="date" type="date" class="h-9 min-w-0" style="min-width:0;width:100%" />
-          </div>
-          <div class="flex-1 overflow-hidden" style="min-width:0">
-            <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('finance.note') }}</label>
-            <UiInput v-model="note" :placeholder="t('finance.note_placeholder')" class="h-9 min-w-0" style="min-width:0;width:100%" />
-          </div>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block min-w-0">
+            <span class="mb-1 block text-xs text-muted-foreground">{{ t('finance.date') }}</span>
+            <UiInput v-model="date" type="date" class="h-11 min-w-0" />
+          </label>
+          <label class="block min-w-0">
+            <span class="mb-1 block text-xs text-muted-foreground">{{ t('finance.note') }}</span>
+            <UiInput v-model="note" :placeholder="t('finance.note_placeholder')" class="h-11 min-w-0" />
+          </label>
         </div>
       </div>
 
       <!-- Numpad + submit — thumb zone, never scrolls away -->
-      <div class="flex-shrink-0 border-t border-border px-5 pt-3 pb-4">
+      <div class="flex-none border-t border-border px-5 pt-3" style="padding-bottom: max(1rem, env(safe-area-inset-bottom))">
         <div class="grid grid-cols-3 gap-2">
           <button
             v-for="d in ['1', '2', '3', '4', '5', '6', '7', '8', '9']"
             :key="d"
-            class="h-12 rounded-xl bg-secondary text-lg font-semibold tabular-nums transition-colors hover:bg-muted active:scale-95"
+            type="button"
+            :class="PAD_KEY"
             @click="pressDigit(d)"
           >{{ d }}</button>
-          <button
-            class="h-12 rounded-xl bg-secondary text-lg font-semibold transition-colors hover:bg-muted active:scale-95"
-            @click="pressSeparator"
-          >{{ separator }}</button>
-          <button
-            class="h-12 rounded-xl bg-secondary text-lg font-semibold tabular-nums transition-colors hover:bg-muted active:scale-95"
-            @click="pressDigit('0')"
-          >0</button>
-          <button
-            class="h-12 rounded-xl bg-secondary flex items-center justify-center transition-colors hover:bg-muted active:scale-95"
-            :aria-label="t('common.delete')"
-            @click="pressBackspace"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <button type="button" :class="PAD_KEY" @click="pressSeparator">{{ separator }}</button>
+          <button type="button" :class="PAD_KEY" @click="pressDigit('0')">0</button>
+          <button type="button" :class="PAD_KEY" :aria-label="t('common.delete')" @click="pressBackspace">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/>
             </svg>
           </button>
         </div>
 
-        <UiButton class="w-full h-11 mt-3 font-semibold" :disabled="!canSubmit" @click="submit">
+        <UiButton type="button" class="mt-3 h-11 w-full" :disabled="!canSubmit" @click="submit">
           {{ transaction ? t('common.save') : t('finance.add') }}
         </UiButton>
       </div>

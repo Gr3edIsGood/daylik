@@ -97,101 +97,109 @@ function remove() {
     :show="open"
     @close="close"
   >
-    <div class="space-y-4">
+    <div class="space-y-5">
 
       <!-- Name — a seeded row shows its localized label above the raw editable value -->
-      <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('finance.category_name') }}</label>
-        <p v-if="category?.slug" class="text-xs text-muted-foreground/70 mb-1">{{ categoryLabel(category) }}</p>
+      <label class="block">
+        <span class="mb-1 block text-xs text-muted-foreground">{{ t('finance.category_name') }}</span>
+        <span v-if="category?.slug" class="mb-1 block text-xs text-muted-foreground">{{ categoryLabel(category) }}</span>
         <UiInput
           v-model="form.name"
           :placeholder="t('finance.category_name')"
-          class="h-11 text-base font-medium"
+          class="h-11"
           @keydown.enter="save"
         />
-      </div>
+      </label>
 
-      <!-- Kind -->
-      <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('finance.category') }}</label>
-        <div class="flex gap-1 rounded-full bg-secondary p-1">
+      <div role="group" :aria-label="t('finance.category')">
+        <p class="mb-2 text-xs text-muted-foreground" aria-hidden="true">{{ t('finance.category') }}</p>
+        <div class="flex flex-wrap gap-2">
           <button
             v-for="k in KINDS"
             :key="k"
-            class="flex-1 h-8 rounded-full text-xs font-semibold transition-colors"
-            :class="form.kind === k ? 'bg-card text-foreground shadow-[var(--shadow-card)]' : 'text-muted-foreground hover:text-foreground'"
+            type="button"
+            class="h-11 rounded-md border px-3 transition-colors"
+            :class="form.kind === k ? 'border-foreground bg-foreground text-background' : 'border-input hover:bg-secondary'"
+            :aria-pressed="form.kind === k"
             @click="form.kind = k"
           >{{ t(`finance.kinds.${k}`) }}</button>
         </div>
       </div>
 
-      <!-- Icon -->
-      <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('finance.category_icon') }}</label>
-        <div class="grid grid-cols-8 gap-1">
+      <div role="group" :aria-label="t('finance.category_icon')">
+        <p class="mb-2 text-xs text-muted-foreground" aria-hidden="true">{{ t('finance.category_icon') }}</p>
+        <div class="grid grid-cols-6 gap-1 min-[900px]:grid-cols-8">
           <button
             v-for="ic in CATEGORY_ICONS"
             :key="ic"
-            class="h-9 rounded-lg text-lg flex items-center justify-center transition-colors"
-            :class="form.icon === ic ? 'bg-primary/15 ring-1 ring-primary' : 'hover:bg-muted'"
+            type="button"
+            class="grid h-11 place-items-center rounded-md border transition-colors"
+            :class="form.icon === ic ? 'border-foreground bg-secondary' : 'border-transparent hover:bg-secondary'"
+            :aria-pressed="form.icon === ic"
             @click="form.icon = ic"
           >{{ ic }}</button>
         </div>
       </div>
 
-      <!-- Color -->
-      <div class="flex flex-wrap gap-2">
-        <button
-          v-for="c in PROJECT_COLORS"
-          :key="c"
-          class="w-8 h-8 rounded-full transition-transform"
-          :class="form.color === c ? 'scale-110 ring-2 ring-offset-2 ring-foreground/20' : ''"
-          :style="{ background: c }"
-          @click="form.color = c"
-        />
+      <div role="group" :aria-label="t('finance.category_color')">
+        <p class="mb-1 text-xs text-muted-foreground" aria-hidden="true">{{ t('finance.category_color') }}</p>
+        <!-- 44px targets around 32px swatches; the negative margin re-aligns the first one -->
+        <div class="-mx-1.5 flex flex-wrap">
+          <button
+            v-for="(c, i) in PROJECT_COLORS"
+            :key="c"
+            type="button"
+            class="grid size-11 place-items-center rounded-full"
+            :aria-label="`${t('finance.category_color')} ${i + 1}`"
+            :aria-pressed="form.color === c"
+            @click="form.color = c"
+          >
+            <span
+              class="size-8 rounded-full"
+              :class="form.color === c ? 'outline-2 outline-offset-2 outline-foreground' : ''"
+              :style="{ background: c }"
+            />
+          </button>
+        </div>
       </div>
 
-      <!-- Monthly budget -->
-      <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('finance.monthly_limit') }}</label>
+      <label class="block">
+        <span class="mb-1 block text-xs text-muted-foreground">{{ t('finance.monthly_limit') }}</span>
         <UiInput
           v-model="form.limit"
           inputmode="decimal"
           :placeholder="t('finance.monthly_limit')"
-          class="h-11 tabular-nums"
+          class="h-11"
           @keydown.enter="save"
         />
-        <p class="text-xs mt-1" :class="limitMinor === undefined ? 'text-destructive' : 'text-muted-foreground'">
+        <span class="mt-1 block text-xs" :class="limitMinor === undefined ? 'text-destructive' : 'text-muted-foreground'">
           {{ t('finance.monthly_limit_hint') }}
-        </p>
-      </div>
+        </span>
+      </label>
 
     </div>
 
     <template #footer>
-      <div v-if="confirmRemove" class="space-y-2">
-        <p class="text-xs text-muted-foreground">{{ t('finance.delete_category_confirm') }}</p>
+      <div v-if="confirmRemove" class="space-y-3">
+        <p>{{ t('finance.delete_category_confirm') }}</p>
         <div class="flex items-center gap-2">
-          <UiButton variant="ghost" size="sm" class="flex-1 h-10" @click="confirmRemove = false">
+          <UiButton type="button" variant="ghost" class="h-11 flex-1" @click="confirmRemove = false">
             {{ t('common.cancel') }}
           </UiButton>
-          <UiButton
-            variant="destructive"
-            size="sm"
-            class="flex-1 h-10 text-white"
-            @click="remove"
-          >{{ t('common.delete') }}</UiButton>
+          <UiButton type="button" variant="destructive" class="h-11 flex-1" @click="remove">
+            {{ t('common.delete') }}
+          </UiButton>
         </div>
       </div>
       <div v-else class="flex items-center gap-2">
         <UiButton
           v-if="category"
+          type="button"
           variant="ghost"
-          size="sm"
-          class="text-destructive hover:text-destructive hover:bg-destructive/10"
+          class="h-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
           @click="confirmRemove = true"
         >{{ t('common.delete') }}</UiButton>
-        <UiButton size="sm" class="flex-1 h-10" :disabled="!canSave" @click="save">
+        <UiButton type="button" class="h-11 flex-1" :disabled="!canSave" @click="save">
           {{ category ? t('common.save') : t('common.add') }}
         </UiButton>
       </div>

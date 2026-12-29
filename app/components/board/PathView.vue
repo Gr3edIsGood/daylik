@@ -58,24 +58,17 @@ function stoneStyle(task: Task, current: boolean) {
     background:  passed ? color : current ? 'var(--card)' : 'var(--secondary)',
     borderColor: passed || current ? color : 'var(--input)',
     color:       passed ? 'var(--primary-foreground)' : current ? color : 'var(--muted-foreground)',
-    boxShadow:   current ? `0 0 0 6px color-mix(in oklab, ${color} 16%, transparent)` : 'none',
   }
 }
 </script>
 
 <template>
-  <div v-if="!steps.length" class="pt-wrap text-center py-10">
-    <!-- ── The trail has not started yet ────────────────────────────────── -->
-    <div class="text-4xl mb-3">{{ props.project.icon }}</div>
-    <div class="text-base font-bold mb-1.5">{{ t('board.path.empty_title') }}</div>
-    <div class="text-[13.5px] text-muted-foreground leading-relaxed mb-4">{{ t('board.path.empty_body') }}</div>
-    <UiButton v-if="props.canEdit" @click="emit('newTask')">
-      <Plus :size="15" /> {{ t('today.add_task') }}
-    </UiButton>
-  </div>
+  <EmptyState v-if="!steps.length" :title="t('board.path.empty_title')" :hint="t('board.path.empty_body')">
+    <UiButton v-if="props.canEdit" @click="emit('newTask')">{{ t('today.add_task') }}</UiButton>
+  </EmptyState>
 
   <div v-else class="pt-wrap">
-    <div class="text-center text-[13px] font-semibold text-muted-foreground mb-1.5">
+    <div class="text-center text-xs text-muted-foreground mb-1.5">
       {{ t('board.path.walked', { n: walked, total: steps.length }) }}
     </div>
 
@@ -104,14 +97,13 @@ function stoneStyle(task: Task, current: boolean) {
             <div
               class="leading-snug"
               :class="[
-                i === currentIdx ? 'text-base font-bold' : 'text-sm font-semibold',
+                i === currentIdx ? 'text-base font-semibold' : 'text-base font-semibold',
                 isPassed(task) ? 'text-muted-foreground' : '',
-                task.status === 'done' ? 'line-through' : '',
               ]"
             >{{ task.title }}</div>
 
             <div
-              class="text-[11.5px] font-semibold mt-1"
+              class="text-xs font-semibold mt-1"
               :style="{ color: isPassed(task) ? 'var(--muted-foreground)' : TONE[task.status] }"
             >
               {{ i === currentIdx ? t('board.path.you_are_here') : t(`board.hs.${task.status}`)
@@ -143,8 +135,7 @@ function stoneStyle(task: Task, current: boolean) {
         >
           <Check v-if="task.status === 'done'" :size="14" :stroke-width="3" />
           <X v-else-if="task.status === 'skipped'" :size="14" :stroke-width="3" />
-          <span v-else-if="i === currentIdx" class="text-[17px] leading-none">{{ props.project.icon }}</span>
-          <span v-else class="text-[11px] font-bold">{{ i + 1 }}</span>
+                    <span v-else class="text-xs font-semibold">{{ i + 1 }}</span>
         </button>
 
         <div class="pt-side" />
@@ -190,7 +181,7 @@ function stoneStyle(task: Task, current: boolean) {
 
 .pt-label {
   cursor: pointer; max-width: 100%;
-  padding: 8px 10px; border-radius: 14px;
+  padding: 8px 10px; border-radius: var(--radius-2xl);
   border: 1px solid transparent;
   transition: background .15s;
 }
@@ -198,8 +189,7 @@ function stoneStyle(task: Task, current: boolean) {
 
 .pt-label--current {
   padding: 13px 15px;
-  background: var(--card);
-  box-shadow: var(--shadow-card);
+  background: var(--background);
 }
 .pt-label--current:hover { background: var(--card); }
 
@@ -215,7 +205,7 @@ function stoneStyle(task: Task, current: boolean) {
   padding: 9px 14px; border-radius: 999px;
   border: 1px dashed var(--input);
   background: var(--background);
-  font-size: 13px; font-weight: 600; color: var(--muted-foreground);
+  font-size: var(--text-xs); color: var(--muted-foreground);
   transition: color .15s, border-color .15s;
 }
 .pt-add:hover { color: var(--primary); border-color: var(--primary); }

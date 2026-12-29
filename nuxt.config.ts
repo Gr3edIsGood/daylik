@@ -45,7 +45,7 @@ export default defineNuxtConfig({
         { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
-        { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap' },
+        { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600&display=swap' },
       ],
       meta: [
         { name: 'description', content: SITE_DESC },
@@ -54,7 +54,6 @@ export default defineNuxtConfig({
         { name: 'format-detection', content: 'telephone=no' },
         { name: 'author', content: SITE_NAME },
 
-        { name: 'theme-color', content: '#5B5BD6' },
         { name: 'apple-mobile-web-app-capable', content: 'yes' },
         { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
         { name: 'apple-mobile-web-app-title', content: SITE_NAME },
@@ -124,9 +123,10 @@ export default defineNuxtConfig({
     langDir: '.',
     strategy: 'no_prefix',
     detectBrowserLanguage: {
-      useCookie:       false,
-      storageKey:      'daylik:locale',
-      redirectOn:      'root',
+      // The cookie is what remembers a language picked by hand between visits.
+      useCookie:  true,
+      cookieKey:  'daylik_locale',
+      redirectOn: 'root',
     },
   },
 
@@ -189,8 +189,8 @@ export default defineNuxtConfig({
       lang: 'en',
       dir: 'ltr',
       categories: ['productivity', 'lifestyle', 'utilities'],
-      theme_color: '#5B5BD6',
-      background_color: '#f8f9fb',
+      theme_color: '#ffffff',
+      background_color: '#ffffff',
       display: 'standalone',
       orientation: 'portrait',
       scope: '/',

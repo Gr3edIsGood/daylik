@@ -26,6 +26,8 @@ const columns = computed(() =>
   props.data.map((d) => ({
     month: d.month,
     label: monthLabel(d.month),
+    // Plain spaces instead of no-break ones let the amount wrap in a narrow column.
+    expenseText: d.expenseMinor ? `−${money(d.expenseMinor, { compact: true }).replace(/\s/g, ' ')}` : '',
     expenseMinor: d.expenseMinor,
     incomeMinor: d.incomeMinor,
     expenseHeight: barHeight(d.expenseMinor),
@@ -37,45 +39,36 @@ const columns = computed(() =>
 <template>
   <div>
     <!-- Legend -->
-    <div class="flex items-center gap-4 mb-3">
-      <span class="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-muted-foreground">
-        <i class="w-2.5 h-2.5 rounded-[3px]" style="background: var(--destructive)" />
+    <div class="flex items-center gap-4 pb-4 text-xs text-muted-foreground">
+      <span class="inline-flex items-center gap-1.5">
+        <i class="size-2.5 rounded-full bg-foreground" aria-hidden="true" />
         {{ t('finance.expense') }}
       </span>
-      <span class="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-muted-foreground">
-        <i class="w-2.5 h-2.5 rounded-[3px]" style="background: var(--primary)" />
+      <span class="inline-flex items-center gap-1.5">
+        <i class="size-2.5 rounded-full bg-primary" aria-hidden="true" />
         {{ t('finance.income') }}
       </span>
     </div>
 
-    <div class="flex items-end gap-2" :style="{ height: `${CHART_HEIGHT + 44}px` }">
-      <div v-for="col in columns" :key="col.month" class="flex-1 min-w-0 flex flex-col items-center justify-end gap-1.5">
-        <!-- Value label: the expense, which is what the tab is about -->
-        <span class="text-[10.5px] font-semibold text-muted-foreground tabular-nums truncate max-w-full">
-          {{ col.expenseMinor ? money(col.expenseMinor, { compact: true }) : '' }}
-        </span>
-
-        <div class="flex items-end justify-center gap-[3px] w-full" :style="{ height: `${CHART_HEIGHT}px` }">
+    <div class="flex items-start gap-1 text-xs text-muted-foreground min-[900px]:gap-2">
+      <div v-for="col in columns" :key="col.month" class="flex min-w-0 flex-1 flex-col items-center gap-1.5">
+        <div class="flex w-full items-end justify-center gap-1" :style="{ height: `${CHART_HEIGHT}px` }">
           <div
-            class="w-full max-w-[16px] rounded-t-[5px]"
-            :style="{
-              height: `${col.expenseHeight}px`,
-              background: 'var(--destructive)',
-              transition: 'height .6s cubic-bezier(.2,.8,.2,1)',
-            }"
+            class="w-full max-w-4 rounded-t-sm"
+            :class="col.expenseMinor ? 'bg-foreground' : 'bg-[var(--track)]'"
+            :style="{ height: `${col.expenseHeight}px` }"
           />
           <div
-            class="w-full max-w-[16px] rounded-t-[5px]"
-            :style="{
-              height: `${col.incomeHeight}px`,
-              background: 'var(--primary)',
-              opacity: col.incomeMinor ? 1 : 0.45,
-              transition: 'height .6s cubic-bezier(.2,.8,.2,1)',
-            }"
+            class="w-full max-w-4 rounded-t-sm"
+            :class="col.incomeMinor ? 'bg-primary' : 'bg-[var(--track)]'"
+            :style="{ height: `${col.incomeHeight}px` }"
           />
         </div>
 
-        <span class="text-[11px] font-semibold text-muted-foreground truncate max-w-full">{{ col.label }}</span>
+        <span class="max-w-full truncate">{{ col.label }}</span>
+        <!-- The expense, which is what the tab is about. Kept off the bars: above
+             the pair it reads as the value of the taller one, often the income. -->
+        <span class="max-w-full text-center text-foreground">{{ col.expenseText }}</span>
       </div>
     </div>
   </div>

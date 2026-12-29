@@ -49,7 +49,7 @@ async function save() {
   emit('close')
 }
 
-const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
+const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
 </script>
 
 <template>
@@ -60,24 +60,24 @@ const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-
   >
     <div class="space-y-3">
       <div>
-        <label class="text-xs font-medium text-muted-foreground">{{ t('project.name') }} *</label>
+        <label class="text-xs text-muted-foreground">{{ t('project.name') }} *</label>
         <UiInput v-model="form.name" :placeholder="t('project.name_placeholder')" class="mt-1" @keydown.enter="save" />
       </div>
 
       <div>
-        <label class="text-xs font-medium text-muted-foreground">{{ t('project.description') }}</label>
+        <label class="text-xs text-muted-foreground">{{ t('project.description') }}</label>
         <UiTextarea v-model="form.description" :placeholder="t('project.description_placeholder')" :rows="2" class="mt-1" />
       </div>
 
       <!-- Type -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground">{{ t('project.type') }}</label>
+        <label class="text-xs text-muted-foreground">{{ t('project.type') }}</label>
         <div class="flex gap-2 mt-1">
           <button
             v-for="pt in (['project', 'retainer'] as ProjectType[])"
             :key="pt"
-            class="flex-1 py-1.5 rounded-lg border text-xs font-medium transition-colors"
-            :class="form.type === pt ? 'bg-primary text-white border-primary' : 'bg-card border-border'"
+            class="flex-1 py-1.5 rounded-lg border text-xs transition-colors"
+            :class="form.type === pt ? 'bg-foreground text-background border-foreground' : 'bg-card border-border'"
             @click="form.type = pt"
           >{{ pt === 'project' ? t('project.type_project') : t('project.type_retainer') }}</button>
         </div>
@@ -85,7 +85,7 @@ const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-
 
       <!-- Color picker -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground">{{ t('project.color') }}</label>
+        <label class="text-xs text-muted-foreground">{{ t('project.color') }}</label>
         <div class="flex flex-wrap gap-2 mt-1">
           <button
             v-for="c in PROJECT_COLORS"
@@ -100,12 +100,12 @@ const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-
 
       <!-- Icon picker -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground">{{ t('project.icon') }}</label>
+        <label class="text-xs text-muted-foreground">{{ t('project.icon') }}</label>
         <div class="flex flex-wrap gap-1 mt-1">
           <button
             v-for="ic in PROJECT_ICONS"
             :key="ic"
-            class="w-9 h-9 rounded-lg text-lg flex items-center justify-center transition-colors"
+            class="w-9 h-9 rounded-lg text-base flex items-center justify-center transition-colors"
             :class="form.icon === ic ? 'bg-primary/15 ring-1 ring-primary' : 'hover:bg-muted'"
             @click="form.icon = ic"
           >{{ ic }}</button>
@@ -113,7 +113,7 @@ const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-
       </div>
 
       <div>
-        <label class="text-xs font-medium text-muted-foreground">{{ t('project.status') }}</label>
+        <label class="text-xs text-muted-foreground">{{ t('project.status') }}</label>
         <select v-model="form.status" :class="selectCls + ' mt-1'">
           <option value="active">{{ t('project.statuses.active') }}</option>
           <option value="paused">{{ t('project.statuses.paused') }}</option>

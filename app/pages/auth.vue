@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { KeyRound, Lock, Eye, EyeOff, Loader2, UserPlus, LogIn, Fingerprint } from '@lucide/vue'
+import { Eye, EyeOff, Loader2, Fingerprint } from '@lucide/vue'
 
 definePageMeta({ layout: false })
 
@@ -97,43 +97,30 @@ if (loggedIn.value) await navigateTo('/')
   <div class="min-h-screen bg-background flex flex-col items-center justify-center px-6">
 
     <!-- Language switcher – top right -->
-    <div class="fixed top-4 right-4 flex gap-1 p-1 rounded-xl bg-card border border-border shadow-sm">
+    <div class="fixed right-4 top-4 flex">
       <button
-        class="px-2.5 py-1 rounded-lg text-sm font-medium transition-colors"
-        :class="locale === 'en' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
-        @click="setLocale('en')"
-      >🇬🇧 EN</button>
-      <button
-        class="px-2.5 py-1 rounded-lg text-sm font-medium transition-colors"
-        :class="locale === 'ru' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
-        @click="setLocale('ru')"
-      >🇷🇺 RU</button>
+        v-for="code in (['ru', 'en'] as const)"
+        :key="code"
+        class="min-h-11 min-w-11 uppercase transition-colors"
+        :class="locale === code ? 'font-semibold' : 'text-muted-foreground hover:text-foreground'"
+        :aria-pressed="locale === code"
+        @click="setLocale(code)"
+      >{{ code }}</button>
     </div>
 
     <div class="w-full max-w-sm space-y-6">
 
-      <!-- Logo -->
-      <div class="text-center space-y-2">
-        <div class="w-20 h-20 rounded-3xl bg-primary/10 flex items-center justify-center mx-auto">
-          <KeyRound :size="36" class="text-primary" />
-        </div>
-        <h1 class="text-2xl font-bold tracking-tight">Daylik</h1>
-        <p class="text-sm text-muted-foreground">{{ t('auth.tagline') }}</p>
+      <!-- Brand -->
+      <div>
+        <h1 class="text-title font-semibold">daylik</h1>
+        <p class="mt-1 text-muted-foreground">{{ t('landing.footer_tagline') }}</p>
       </div>
 
       <!-- Mode tabs (only show if users already exist) -->
       <UiTabs v-if="hasUsers" :model-value="mode" @update:model-value="switchMode($event as any)">
         <UiTabsList class="w-full">
-          <UiTabsTrigger value="login" class="flex-1">
-            <span class="flex items-center gap-1.5 whitespace-nowrap">
-              <LogIn :size="14" /> {{ t('auth.tab_login') }}
-            </span>
-          </UiTabsTrigger>
-          <UiTabsTrigger value="register" class="flex-1">
-            <span class="flex items-center gap-1.5 whitespace-nowrap">
-              <UserPlus :size="14" /> {{ t('auth.tab_register') }}
-            </span>
-          </UiTabsTrigger>
+          <UiTabsTrigger value="login" class="flex-1">{{ t('auth.tab_login') }}</UiTabsTrigger>
+          <UiTabsTrigger value="register" class="flex-1">{{ t('auth.tab_register') }}</UiTabsTrigger>
         </UiTabsList>
       </UiTabs>
 
@@ -188,20 +175,18 @@ if (loggedIn.value) await navigateTo('/')
         <!-- Submit -->
         <UiButton class="w-full h-12 text-base gap-3" :disabled="loading" @click="submit">
           <Loader2 v-if="loading" :size="20" class="animate-spin" />
-          <UserPlus v-else-if="mode === 'register'" :size="18" />
-          <Lock v-else :size="18" />
           {{ mode === 'register' ? t('auth.register') : t('auth.login') }}
         </UiButton>
 
         <!-- Error -->
-        <p v-if="error" class="text-sm text-destructive text-center">{{ error }}</p>
+        <p v-if="error" class="text-base text-destructive text-center">{{ error }}</p>
 
         <!-- Passkey sign-in (login only) -->
         <template v-if="mode === 'login'">
           <div v-if="passkeySupported" class="space-y-3">
             <div class="flex items-center gap-3">
               <div class="flex-1 border-t border-border" />
-              <span class="text-xs uppercase tracking-wider text-muted-foreground">{{ t('auth.passkey_or') }}</span>
+              <span class="text-xs text-muted-foreground">{{ t('auth.passkey_or') }}</span>
               <div class="flex-1 border-t border-border" />
             </div>
             <UiButton

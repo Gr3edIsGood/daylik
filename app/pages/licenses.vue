@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Check } from '@lucide/vue'
 import manifest from '~/lib/recognizer/manifest.json'
 
 /**
@@ -33,20 +32,16 @@ const tinyasrSources = computed(() => [
 
 <template>
   <div class="min-h-screen bg-background text-foreground">
-    <header class="sticky top-0 z-20 border-b border-border/60 bg-background/80 backdrop-blur-xl">
-      <div class="mx-auto flex h-[70px] w-full max-w-[760px] items-center gap-4 px-6">
-        <NuxtLink to="/" class="flex items-center gap-2.5 text-xl font-extrabold tracking-[-0.03em]">
-          <span class="grid size-[30px] place-items-center rounded-[9px] bg-primary text-primary-foreground shadow-[var(--shadow-card)]">
-            <Check :size="17" :stroke-width="3" />
-          </span>
-          Daylik
-        </NuxtLink>
-        <div class="ml-auto flex gap-1 rounded-xl border border-border bg-card p-1">
+    <header class="sticky top-0 z-20 border-b border-border bg-background">
+      <div class="mx-auto flex h-16 w-full max-w-[760px] items-center px-6">
+        <NuxtLink to="/" class="text-xl font-semibold tracking-[-0.02em]">daylik</NuxtLink>
+        <div class="ml-auto flex">
           <button
-            v-for="code in (['en', 'ru'] as const)"
+            v-for="code in (['ru', 'en'] as const)"
             :key="code"
-            class="rounded-lg px-2.5 py-1 text-sm font-medium uppercase transition-colors"
-            :class="locale === code ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+            class="min-h-11 min-w-11 uppercase transition-colors"
+            :class="locale === code ? 'font-semibold' : 'text-muted-foreground hover:text-foreground'"
+            :aria-pressed="locale === code"
             @click="setLocale(code)"
           >{{ code }}</button>
         </div>
@@ -55,14 +50,14 @@ const tinyasrSources = computed(() => [
 
     <main class="mx-auto w-full max-w-[760px] space-y-10 px-6 py-10 text-[15px] leading-[1.65]">
       <div class="space-y-3">
-        <h1 class="text-[32px] font-extrabold leading-tight tracking-[-0.03em]">{{ t('licenses.title') }}</h1>
+        <h1 class="text-title font-semibold">{{ t('licenses.title') }}</h1>
         <p class="text-muted-foreground">{{ t('licenses.intro') }}</p>
         <p class="text-muted-foreground">{{ t('licenses.warranty') }}</p>
       </div>
 
       <!-- Daylik speech recognizer: the GPL program Daylik wrote around TinyASR -->
       <section class="space-y-3">
-        <h2 class="text-xl font-bold tracking-[-0.02em]">{{ t('licenses.recognizer_title') }}</h2>
+        <h2 class="section-title">{{ t('licenses.recognizer_title') }}</h2>
         <p>{{ t('licenses.recognizer_body') }}</p>
         <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt class="text-muted-foreground">{{ t('licenses.copyright') }}</dt>
@@ -75,7 +70,7 @@ const tinyasrSources = computed(() => [
       </section>
 
       <section class="space-y-3">
-        <h2 class="text-xl font-bold tracking-[-0.02em]">TinyASR</h2>
+        <h2 class="section-title">TinyASR</h2>
         <p>{{ t('licenses.tinyasr_body', { commit: manifest.version }) }}</p>
         <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt class="text-muted-foreground">{{ t('licenses.copyright') }}</dt>
@@ -101,7 +96,7 @@ const tinyasrSources = computed(() => [
       </section>
 
       <section class="space-y-3">
-        <h2 class="text-xl font-bold tracking-[-0.02em]">Silero VAD</h2>
+        <h2 class="section-title">Silero VAD</h2>
         <p>{{ t('licenses.silero_body') }}</p>
         <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt class="text-muted-foreground">{{ t('licenses.copyright') }}</dt>
@@ -114,7 +109,7 @@ const tinyasrSources = computed(() => [
       </section>
 
       <section class="space-y-3">
-        <h2 class="text-xl font-bold tracking-[-0.02em]">{{ t('licenses.rust_title') }}</h2>
+        <h2 class="section-title">{{ t('licenses.rust_title') }}</h2>
         <p>{{ t('licenses.rust_body') }}</p>
         <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt class="text-muted-foreground">{{ t('licenses.copyright') }}</dt>
@@ -125,7 +120,7 @@ const tinyasrSources = computed(() => [
       </section>
 
       <section class="space-y-3">
-        <h2 class="text-xl font-bold tracking-[-0.02em]">{{ t('licenses.data_title') }}</h2>
+        <h2 class="section-title">{{ t('licenses.data_title') }}</h2>
         <p>
           {{ t('licenses.data_body') }}
           <a href="https://creativecommons.org/licenses/by/3.0/" class="text-primary underline">CC BY 3.0</a>.

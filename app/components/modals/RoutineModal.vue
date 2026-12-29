@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { Routine, TaskPriority, RepeatDay } from '~/types'
-import { ALL_DAYS, DAY_LABELS } from '~/types'
+import { ALL_DAYS } from '~/types'
 import { useRoutinesStore } from '~/stores/routines'
 
 const props = defineProps<{ show: boolean; routine?: Routine | null }>()
 const emit  = defineEmits<{ close: []; saved: [Routine] }>()
 const store = useRoutinesStore()
 const { t } = useI18n()
+const weekdays = useWeekdayLabels()
 
 const form = reactive({
   title: '', category: '',
@@ -67,8 +68,8 @@ function removeNotifyTime(idx: number) { form.notifyTimes.splice(idx, 1) }
 
 interface PrioOpt { value: TaskPriority; active: string }
 const PRIORITY_OPTIONS: PrioOpt[] = [
-  { value: 'low',    active: 'bg-sky-500/10 border-sky-500/40 text-sky-600 dark:text-sky-400' },
-  { value: 'medium', active: 'bg-amber-500/10 border-amber-400/50 text-amber-600 dark:text-amber-400' },
+  { value: 'low',    active: 'bg-foreground text-background border-foreground' },
+  { value: 'medium', active: 'bg-foreground text-background border-foreground' },
   { value: 'high',   active: 'bg-destructive/10 border-destructive/40 text-destructive' },
 ]
 
@@ -109,19 +110,19 @@ async function deleteRoutine() {
       <UiInput
         v-model="form.title"
         :placeholder="t('routine.title_placeholder')"
-        class="h-11 text-base font-medium"
+        class="h-11 text-base"
         @keydown.enter="save"
       />
 
       <!-- Category -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1 block">{{ t('routine.category') }}</label>
+        <label class="text-xs text-muted-foreground mb-1 block">{{ t('routine.category') }}</label>
         <UiInput v-model="form.category" :placeholder="t('routine.category_placeholder')" />
       </div>
 
       <!-- Repeat days — presets + individual pills -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('routine.days') }}</label>
+        <label class="text-xs text-muted-foreground mb-2 block">{{ t('routine.days') }}</label>
 
         <!-- Preset quick-select -->
         <div class="flex gap-1.5 mb-2">
@@ -130,7 +131,7 @@ async function deleteRoutine() {
             :key="preset.label"
             class="flex-1 h-8 rounded-xl text-xs font-semibold border transition-colors"
             :class="isPresetActive(preset.days)
-              ? 'bg-primary/10 border-primary/40 text-primary'
+              ? 'bg-foreground text-background border-foreground'
               : 'bg-secondary border-transparent text-secondary-foreground hover:bg-muted'"
             @click="applyPreset(preset.days)"
           >{{ preset.label }}</button>
@@ -143,24 +144,24 @@ async function deleteRoutine() {
             :key="day"
             class="flex-1 h-9 rounded-xl text-xs font-semibold border transition-colors"
             :class="form.repeatDays.includes(day)
-              ? 'bg-primary text-primary-foreground border-primary'
+              ? 'bg-foreground text-background border-foreground'
               : 'bg-secondary text-secondary-foreground border-transparent hover:bg-muted'"
             @click="toggleDay(day)"
-          >{{ DAY_LABELS[day] }}</button>
+          >{{ weekdays[day] }}</button>
         </div>
         <p v-if="form.repeatDays.length === 0" class="text-xs text-destructive mt-1">{{ t('routine.at_least_one_day') }}</p>
       </div>
 
       <!-- Preferred time — chip toggle -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('routine.time') }}</label>
+        <label class="text-xs text-muted-foreground mb-2 block">{{ t('routine.time') }}</label>
         <div class="flex gap-1.5 flex-wrap">
           <button
             v-for="time in TIME_OPTIONS"
             :key="time"
-            class="inline-flex items-center h-8 rounded-full px-3 text-xs font-medium border transition-colors"
+            class="inline-flex items-center h-8 rounded-full px-3 text-xs border transition-colors"
             :class="form.preferredTime === time
-              ? 'bg-primary text-primary-foreground border-primary'
+              ? 'bg-foreground text-background border-foreground'
               : 'bg-secondary text-secondary-foreground border-transparent hover:bg-muted'"
             @click="form.preferredTime = time"
           >
@@ -171,7 +172,7 @@ async function deleteRoutine() {
 
       <!-- Priority — 3-chip toggle -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-2 block">{{ t('routine.priority') }}</label>
+        <label class="text-xs text-muted-foreground mb-2 block">{{ t('routine.priority') }}</label>
         <div class="flex gap-2">
           <button
             v-for="p in PRIORITY_OPTIONS"
@@ -192,7 +193,7 @@ async function deleteRoutine() {
 
       <!-- Reminders — HH:MM times -->
       <div>
-        <label class="text-xs font-medium text-muted-foreground mb-1.5 block">{{ t('routine.reminders') }}</label>
+        <label class="text-xs text-muted-foreground mb-1.5 block">{{ t('routine.reminders') }}</label>
         <div class="space-y-1.5">
           <div
             v-for="(_, idx) in form.notifyTimes"
@@ -201,7 +202,7 @@ async function deleteRoutine() {
           >
             <UiInput v-model="form.notifyTimes[idx]" type="time" class="flex-1" />
             <button
-              class="shrink-0 text-sm text-muted-foreground hover:text-destructive transition-colors px-1"
+              class="shrink-0 text-base text-muted-foreground hover:text-destructive transition-colors px-1"
               @click="removeNotifyTime(idx)"
             >✕</button>
           </div>

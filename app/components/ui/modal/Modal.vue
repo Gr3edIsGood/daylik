@@ -2,6 +2,7 @@
 const props = defineProps<{ title: string; show: boolean }>()
 const emit  = defineEmits<{ close: [] }>()
 
+const { t } = useI18n()
 const isDesktop = useIsDesktop()
 
 // Lock body scroll when modal is open — prevents iOS Safari from scrolling the
@@ -52,7 +53,7 @@ onUnmounted(() => {
         v-if="props.show"
         class="fixed inset-0 z-50 flex"
         :class="isDesktop ? 'items-center justify-center p-6' : 'items-end'"
-        style="background: var(--scrim, rgba(0,0,0,0.4)); backdrop-filter: blur(2px)"
+        style="background: var(--scrim)"
         @click.self="emit('close')"
       >
         <Transition
@@ -62,18 +63,19 @@ onUnmounted(() => {
         >
           <div
             v-if="props.show"
-            class="d-modal-card flex flex-col bg-card border border-border"
+            class="flex flex-col bg-card border border-border"
             :class="isDesktop
-              ? 'w-full max-w-[480px] max-h-[88vh] rounded-[20px] shadow-[var(--shadow-pop)]'
-              : 'w-full max-h-[92dvh] rounded-t-2xl border-b-0 shadow-xl'"
+              ? 'w-full max-w-[480px] max-h-[88vh] rounded-2xl shadow-[var(--shadow-pop)]'
+              : 'w-full max-h-[92dvh] rounded-t-2xl border-b-0'"
           >
             <div v-if="!isDesktop" class="flex justify-center pt-3 pb-1 flex-shrink-0">
               <div class="h-1 w-10 rounded-full bg-border" />
             </div>
             <div class="flex items-center justify-between px-5 pt-5 pb-3 flex-shrink-0" :class="isDesktop ? '' : 'px-4 pt-0'">
-              <h2 class="text-lg font-bold tracking-tight">{{ props.title }}</h2>
+              <h2 class="text-base font-semibold tracking-tight">{{ props.title }}</h2>
               <button
-                class="flex items-center justify-center w-8 h-8 rounded-lg hover:bg-muted transition-colors"
+                class="icon-btn -mr-2.5"
+                :aria-label="t('common.close')"
                 @click="emit('close')"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -93,9 +95,3 @@ onUnmounted(() => {
     </Transition>
   </Teleport>
 </template>
-
-<style scoped>
-.d-modal-card {
-  box-shadow: var(--shadow-card);
-}
-</style>
