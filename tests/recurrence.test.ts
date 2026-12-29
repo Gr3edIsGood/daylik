@@ -21,15 +21,23 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Marks a task done through the store and returns the tasks it created. */
-async function complete(task: Pick<Task, 'dueDate' | 'recurrence'>) {
+function seedTask(task: Partial<Task>) {
   const store = useTasksStore()
   store.items = [{
     id: 'old', projectId: 'p', title: 'Оплатить аренду', status: 'todo', priority: 'medium',
     labels: [], dueTime: '09:00', createdAt: '', updatedAt: '', ...task,
   }]
-  await store.updateStatus('old', 'done')
+  return store
+}
+
+function createdTasks() {
   return calls.filter(c => c.body._action === undefined).map(c => c.body)
+}
+
+/** Marks a task done through the store and returns the tasks it created. */
+async function complete(task: Pick<Task, 'dueDate' | 'recurrence'>) {
+  await seedTask(task).updateStatus('old', 'done')
+  return createdTasks()
 }
 
 describe('updateStatus — next occurrence of a recurring task', () => {
@@ -63,5 +71,40 @@ describe('updateStatus — next occurrence of a recurring task', () => {
 
   it('creates nothing for a task without recurrence', async () => {
     expect(await complete({ dueDate: '2026-01-31', recurrence: null })).toEqual([])
+  })
+})
+
+describe('saving a recurring task', () => {
+  it('creates one monthly occurrence when the form marks the task done', async () => {
+    const store = seedTask({ dueDate: '2026-01-15', recurrence: 'monthly' })
+    await store.update('old', { title: 'Оплатить аренду', dueDate: '2026-01-15', recurrence: 'monthly', status: 'done' })
+    expect(createdTasks()).toMatchObject([{ dueDate: '2026-02-15', status: 'todo' }])
+  })
+
+  it.each(['form', 'voice'] as const)('uses all newly saved fields through the %s path', async (path) => {
+    const store = seedTask({ dueDate: '2026-01-15', recurrence: 'monthly' })
+    const fields = { dueDate: '2026-01-22', recurrence: 'weekly', title: 'Новая задача', projectId: 'new-project' } as const
+    if (path === 'form') {
+      await store.update('old', { ...fields, status: 'done' })
+    } else {
+      await store.update('old', fields)
+      expect(createdTasks()).toEqual([])
+      await store.updateStatus('old', 'done')
+    }
+    expect(createdTasks()).toMatchObject([{ ...fields, dueDate: '2026-01-29', status: 'todo' }])
+  })
+
+  it('does not create an occurrence when recurrence is cleared on completion', async () => {
+    const store = seedTask({ dueDate: '2026-01-15', recurrence: 'monthly' })
+    await store.update('old', { recurrence: null, status: 'done' })
+    expect(createdTasks()).toEqual([])
+  })
+
+  it('does not create an occurrence when saving or reapplying done to a completed task', async () => {
+    const store = seedTask({ dueDate: '2026-01-15', recurrence: 'monthly', status: 'done' })
+    await store.update('old', { title: 'Новое название' })
+    await store.update('old', { status: 'done' })
+    await store.updateStatus('old', 'done')
+    expect(createdTasks()).toEqual([])
   })
 })
