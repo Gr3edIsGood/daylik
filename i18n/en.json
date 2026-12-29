@@ -87,7 +87,17 @@
     "plus_item_digest": "Reminders and a weekly review",
     "plus_note": "First 14 days free, no card needed. You only need the subscription if you want sync; everything else stays as it is.",
     "footer_tagline": "A calm planner for every day",
-    "footer_licenses": "Licenses"
+    "footer_licenses": "Licenses",
+    "demo": {
+      "warmup": "Warm-up",
+      "english": "English, 20 minutes",
+      "parcel": "Pick up the parcel",
+      "countertop": "Order the countertop",
+      "kitchen": "Kitchen renovation",
+      "script": "Finish the script about winter cycling",
+      "channel": "YouTube channel",
+      "call": "Call mum"
+    }
   },
   "nav": {
     "today": "Today",

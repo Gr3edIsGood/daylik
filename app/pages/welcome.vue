@@ -7,7 +7,7 @@ const { t, locale, setLocale } = useI18n()
 // reach, so the anchor navigation below needs useHead to stay smooth.
 useHead({
   title: computed(() => `Daylik — ${t('landing.footer_tagline')}`),
-  htmlAttrs: { class: 'scroll-smooth' },
+  htmlAttrs: { class: 'motion-safe:scroll-smooth' },
   link: [{ rel: 'canonical', href: 'https://dayliker.com/welcome' }],
 })
 
@@ -85,26 +85,21 @@ const plusItems = computed(() => [
       <!-- ── Hero ─────────────────────────────────────────────────────────── -->
       <div class="wrap grid items-start gap-12 pb-16 pt-12 min-[900px]:grid-cols-[minmax(0,1fr)_300px] min-[900px]:gap-20 min-[900px]:pb-24 min-[900px]:pt-20">
         <div>
-          <h1 class="text-balance text-[clamp(2.5rem,6vw,4.5rem)] font-semibold leading-[1.02] tracking-[-0.03em]">
+          <h1 class="rise text-balance text-[clamp(2.5rem,6vw,4.5rem)] font-semibold leading-[1.02] tracking-[-0.03em]">
             {{ t('landing.hero_title') }}
           </h1>
-          <p class="mt-6 max-w-[46ch] text-pretty text-xl leading-normal text-muted-foreground">
+          <p class="rise mt-6 max-w-[46ch] text-pretty text-xl leading-normal text-muted-foreground">
             {{ t('landing.hero_lead') }}
           </p>
-          <UiButton as-child class="mt-8 h-12 px-6">
-            <NuxtLink to="/auth">{{ t('landing.cta_try') }}</NuxtLink>
-          </UiButton>
-          <p class="mt-5 text-xs text-muted-foreground">{{ t('landing.hero_note') }}</p>
+          <div class="rise mt-8">
+            <UiButton as-child class="h-12 px-6">
+              <NuxtLink to="/auth">{{ t('landing.cta_try') }}</NuxtLink>
+            </UiButton>
+            <p class="mt-5 text-xs text-muted-foreground">{{ t('landing.hero_note') }}</p>
+          </div>
         </div>
 
-        <img
-          :src="`/screenshots/today-${locale}.png`"
-          :alt="`Daylik — ${t('nav.today')}`"
-          width="390"
-          height="844"
-          decoding="async"
-          class="w-full max-w-[300px] rounded-3xl border border-border"
-        >
+        <LandingTodayPhone class="rise" />
       </div>
 
       <!-- ── Why ──────────────────────────────────────────────────────────── -->
@@ -125,8 +120,8 @@ const plusItems = computed(() => [
         <div class="wrap">
           <LandingSectionIntro :title="t('landing.views_title')" :lead="t('landing.views_lead')" />
           <div class="mt-10 grid gap-10 min-[900px]:grid-cols-3">
-            <div v-for="view in views" :key="view.kind">
-              <LandingViewVisual :kind="view.kind" />
+            <div v-for="(view, i) in views" :key="view.kind">
+              <LandingViewVisual :kind="view.kind" :delay="200 + i * 400" />
               <h3 class="section-title mt-4">{{ view.title }}</h3>
               <p class="mt-1 max-w-[60ch] text-pretty text-muted-foreground">{{ view.body }}</p>
             </div>
@@ -190,4 +185,13 @@ const plusItems = computed(() => [
   .wrap { padding-left: 28px; padding-right: 28px; }
   .section { padding: 88px 0; }
 }
+
+/* The first screen arrives in reading order; the button works from the first frame. */
+@media (prefers-reduced-motion: no-preference) {
+  .rise { animation: rise 500ms var(--ease-out) backwards; }
+  p.rise { animation-delay: 60ms; }
+  div.rise { animation-delay: 120ms; }
+  .phone.rise { animation-delay: 180ms; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 </style>
