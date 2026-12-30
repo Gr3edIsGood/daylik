@@ -5,6 +5,7 @@ import {
   type TurnRequest,
   type TurnResponse,
 } from '#shared/assistant'
+import { PLUS_API, type PlusStatusResponse } from '#shared/plus'
 import { useContactsStore } from '~/stores/contacts'
 import { useFinanceStore } from '~/stores/finance'
 import { useLibraryStore } from '~/stores/library'
@@ -56,6 +57,11 @@ export function useAssistant() {
   const selected = ref(new Set<string>())
   /** i18n key of the last failure, or null. */
   const error    = ref<string | null>(null)
+  /** When the next assistant turn becomes available after `voice.error_plus_limit`. */
+  const limitResetAt = ref<string | null>(null)
+  /** Daylik+ access; null until loaded or when the status request fails. */
+  const plus = shallowRef<PlusStatusResponse | null>(null)
+  const trialAvailable = computed(() => plus.value?.enabled === true && plus.value.state === 'trial_available')
   const needsAnswer = computed(() => messages.value.at(-1)?.question === true)
   /** Message keys only need to be unique within this conversation (crypto.randomUUID needs HTTPS). */
   let messageSeq = 0
@@ -80,6 +86,15 @@ export function useAssistant() {
     selected.value = new Set(s.selected)
   }
 
+  async function refreshPlus() {
+    try {
+      plus.value = await $fetch<PlusStatusResponse>(PLUS_API.status.path, { method: PLUS_API.status.method })
+    }
+    catch {
+      plus.value = null
+    }
+  }
+
   function clock(): TurnRequest['clock'] {
     const now = new Date()
     return {
@@ -97,6 +112,7 @@ export function useAssistant() {
     const turn = { controller: new AbortController(), before: snapshot(), input }
     inflight = turn
     error.value = null
+    limitResetAt.value = null
     phase.value = 'thinking'
 
     const history: HistoryMessage[] = messages.value
@@ -119,14 +135,21 @@ export function useAssistant() {
         .map(a => a.id))
       draft.value = res.draft
       messages.value = [...messages.value, { id: `m${++messageSeq}`, role: 'assistant', content: res.reply, question: res.needsAnswer }]
+      if (trialAvailable.value) void refreshPlus()
       if (res.draft.some(a => a.type === 'add_transaction')) await financeStore.hydrate().catch(() => {})
       return true
     }
     catch (err) {
       if (inflight !== turn) return false
       restore(turn.before)
-      const rateLimited = typeof err === 'object' && err !== null && 'statusCode' in err && err.statusCode === 429
-      error.value = rateLimited ? 'voice.error_busy' : 'voice.error_assistant'
+      const failure = err as { statusCode?: number; data?: { message?: string; data?: { resetAt?: string } } } | null
+      const code = failure?.data?.message
+      if (failure?.statusCode === 402 && code === 'plus_required') error.value = 'voice.error_plus_required'
+      else if (failure?.statusCode === 429 && code === 'plus_limit') {
+        error.value = 'voice.error_plus_limit'
+        limitResetAt.value = failure.data?.data?.resetAt ?? null
+      }
+      else error.value = failure?.statusCode === 429 ? 'voice.error_busy' : 'voice.error_assistant'
       return false
     }
     finally {
@@ -294,9 +317,11 @@ export function useAssistant() {
     selected.value = new Set()
     undoStack.value = []
     error.value = null
+    limitResetAt.value = null
     phase.value = 'idle'
   }
 
+  onMounted(refreshPlus)
   onBeforeUnmount(() => inflight?.controller.abort())
 
   return {
@@ -305,6 +330,8 @@ export function useAssistant() {
     draft,
     selected: readonly(selected),
     error,
+    limitResetAt: readonly(limitResetAt),
+    trialAvailable,
     needsAnswer,
     missingAccount,
     canApply,
