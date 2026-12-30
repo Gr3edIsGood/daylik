@@ -58,19 +58,14 @@ async function settle() {
 }
 
 const counters = vi.hoisted(() => ({
-  project: 0, projects: [] as Array<{ id: string }>, task: 0, failTask: false, addTask: vi.fn<(body: { title: string; projectId: string; idempotencyKey?: string }) => Promise<unknown>>(),
+  project: 0, task: 0, failTask: false, addTask: vi.fn<(body: { title: string; projectId: string; idempotencyKey?: string }) => Promise<unknown>>(),
   updateTask: vi.fn<(id: string, data: Record<string, unknown>) => Promise<unknown>>(),
 }))
 
 vi.mock('../app/stores/projects', () => ({
   useProjectsStore: () => ({
-    // Like the real store, a created project joins the list the app resolves ids against.
-    add: async () => {
-      const p = { id: `project-${++counters.project}` }
-      counters.projects.push(p)
-      return p
-    },
-    items: counters.projects,
+    add: async () => ({ id: `project-${++counters.project}` }),
+    items: [],
     inboxId: 'inbox',
   }),
 }))
@@ -118,7 +113,6 @@ async function fresh() {
 
 beforeEach(() => {
   counters.project = 0
-  counters.projects.length = 0
   counters.task = 0
   counters.addTask.mockReset()
   counters.updateTask.mockReset()
@@ -555,7 +549,8 @@ describe('assistant with Nuxt session already loaded', () => {
     })
     counters.updateTask.mockImplementation((id, data) => endpoint.post({ _action: 'update', id, ...data }))
     const applying = chat.apply()
-    await written.promise
+    // Fails fast (instead of timing out) if the server rejects B before it reaches SQLite.
+    await Promise.race([written.promise, applying.then(() => { throw new Error('second write never reached SQLite') })])
     const restored = await boot()
     response.reject(new Error('page unloaded after SQLite commit'))
     await applying
@@ -612,6 +607,35 @@ describe('assistant with Nuxt session already loaded', () => {
       await endpoint.post({ _action: 'update', id: endpoint.idOf('B'), title: 'B renamed in Today' })
       expect(await restored.apply()).toBe(true)
       expect(endpoint.titles()).toEqual(['A', 'B renamed in Today'])
+      expect(counters.updateTask).not.toHaveBeenCalled()
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('sends no update on an unedited retry of a task in a project created in the same run', async () => {
+    const endpoint = await taskEndpoint()
+    try {
+      // The projects mock never lists the created project, like a list not loaded yet after reload.
+      const chat = await boot()
+      sendTurn.mockResolvedValueOnce(reply(project, { ...paint, id: 't2', title: 'B', projectId: project.id }))
+      await chat.send('Project and task')
+      const written = Promise.withResolvers<void>()
+      const response = Promise.withResolvers<void>()
+      counters.addTask.mockImplementation(body => endpoint.post({ ...body, projectId: undefined }))
+      counters.addTask.mockImplementationOnce(async (body) => {
+        await endpoint.post({ ...body, projectId: undefined })
+        written.resolve()
+        await response.promise
+      })
+      const applying = chat.apply()
+      await written.promise
+      const restored = await boot()
+      response.reject(new Error('page unloaded after SQLite commit'))
+      await applying
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.titles()).toEqual(['B'])
       expect(counters.updateTask).not.toHaveBeenCalled()
     }
     finally {
