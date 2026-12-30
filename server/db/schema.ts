@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core'
+import { sqliteTable, text, integer, real, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 // ─── Users ────────────────────────────────────────────────────────────────────
 
@@ -44,9 +44,13 @@ export const tasks = sqliteTable('tasks', {
   labels:      text('labels').notNull().default('[]'),
   notifyTimes: text('notify_times'),  // JSON number[] — minutes before due time, e.g. [30, 60]
   recurrence:  text('recurrence'),    // 'daily' | 'weekly' | 'monthly' | 'yearly' | null
+  idempotencyKey: text('idempotency_key'), // client key of a create; a retry with it returns the same task
   createdAt:   text('created_at').notNull(),
   updatedAt:   text('updated_at').notNull(),
-})
+}, t => [
+  // NULL keys (plain adds) never collide.
+  uniqueIndex('tasks_user_idempotency_key').on(t.userId, t.idempotencyKey),
+])
 
 // ─── Routines ─────────────────────────────────────────────────────────────────
 

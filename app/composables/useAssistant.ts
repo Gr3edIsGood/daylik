@@ -57,6 +57,8 @@ interface StoredConversation {
   undo:     Snapshot[]
   /** Draft ids already written to the stores; never re-applied. */
   applied:  string[]
+  /** Create keys by draft id, saved before the POST; a retry after a lost reply writes once. */
+  keys:     Record<string, string>
   /** Text sitting in the composer; an in-flight turn's text lands here. */
   composer: string
   /** True when the tab closed while a turn was still in flight. */
@@ -79,6 +81,8 @@ const error     = ref<string | null>(null)
 const undoStack = shallowRef<Snapshot[]>([])
 /** Draft actions already written to the stores in this conversation. */
 const applied   = ref(new Set<string>())
+/** Idempotency keys of task creates by draft id; dropped once the server acknowledges the write. */
+const writeKeys = ref<Record<string, string>>({})
 
 /** The turn currently waiting for the server, so it can be cancelled cleanly. */
 interface Inflight { controller: AbortController; before: Snapshot; input: string }
@@ -216,6 +220,9 @@ function hydrate(id: string) {
       }))
     : []
   applied.value = new Set(Array.isArray(saved.applied) ? saved.applied.filter(s => typeof s === 'string') : [])
+  writeKeys.value = saved.keys && typeof saved.keys === 'object'
+    ? Object.fromEntries(Object.entries(saved.keys).filter(([, key]) => typeof key === 'string'))
+    : {}
   composer.value = typeof saved.composer === 'string' ? saved.composer : ''
   error.value = saved.interrupted ? 'voice.error_interrupted' : null
   phase.value = 'idle'
@@ -250,6 +257,7 @@ function resetForAccountChange(id: string | null) {
   selected.value = new Set()
   undoStack.value = []
   applied.value = new Set()
+  writeKeys.value = {}
   phase.value = 'idle'
   composer.value = ''
   error.value = null
@@ -287,6 +295,7 @@ function persist() {
       selected: steady.selected,
       undo:     undoStack.value,
       applied:  [...applied.value],
+      keys:     writeKeys.value,
       composer: inflight ? mergeIntoComposer(composer.value, inflight.input) : composer.value,
       // Kept until the user acts, so a second reload still shows why the text is back.
       interrupted: !!inflight || error.value === 'voice.error_interrupted',
@@ -491,7 +500,7 @@ export function useAssistant() {
           dueTime:     action.dueTime ?? undefined,
           labels:      [],
           notifyTimes: action.notifyMins,
-        })
+        }, { idempotencyKey: writeKeys.value[action.id] })
         return
       case 'update_task': {
         const { status, projectId, ...fields } = action.changes
@@ -550,12 +559,22 @@ export function useAssistant() {
     const createdProjects = new Map<string, string>()
     // References to projects created in this run now point at the real project.
     const remap = (id: string | null | undefined) => (id && createdProjects.get(id)) || id
+    const unkeyed = ordered.filter(a => a.type === 'create_task' && !writeKeys.value[a.id])
+    if (unkeyed.length) {
+      // getRandomValues, unlike crypto.randomUUID, also works over plain HTTP.
+      const keys = unkeyed.map(a => [a.id, Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')])
+      writeKeys.value = { ...writeKeys.value, ...Object.fromEntries(keys) }
+      // Saved before the first POST: a retry after a lost reply reuses the key instead of writing twice.
+      persist()
+    }
     try {
       for (const action of ordered) {
         await applyOne(action, createdProjects)
         // Signed out or cleared meanwhile: the rest of the draft is gone, never write into a new conversation.
         if (generation !== owner) return false
         applied.value = new Set([...applied.value, action.id])
+        const { [action.id]: _written, ...pendingKeys } = writeKeys.value
+        writeKeys.value = pendingKeys
         draft.value = draft.value
           .filter(a => a.id !== action.id)
           .map((a) => {

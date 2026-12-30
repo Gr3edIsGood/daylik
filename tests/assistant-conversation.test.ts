@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import Database from 'better-sqlite3'
 import type * as Vue from 'vue'
 import type { DraftAction, TurnResponse } from '../shared/assistant'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -57,7 +58,7 @@ async function settle() {
 }
 
 const counters = vi.hoisted(() => ({
-  project: 0, task: 0, failTask: false, addTask: vi.fn<() => Promise<void>>(),
+  project: 0, task: 0, failTask: false, addTask: vi.fn<(body: { title: string; projectId: string; idempotencyKey?: string }) => Promise<void>>(),
 }))
 
 vi.mock('../app/stores/projects', () => ({
@@ -69,9 +70,9 @@ vi.mock('../app/stores/projects', () => ({
 }))
 vi.mock('../app/stores/tasks', () => ({
   useTasksStore: () => ({
-    add: async () => {
+    add: async (body: Parameters<typeof counters.addTask>[0], options?: { idempotencyKey?: string }) => {
       if (counters.failTask) throw new Error('offline')
-      await counters.addTask()
+      await counters.addTask({ ...body, ...options })
       counters.task++
     },
   }),
@@ -318,6 +319,59 @@ describe('assistant conversation persistence', () => {
   })
 })
 
+// Run the real handler, permissions and bootstrap against an isolated SQLite.
+async function taskEndpoint() {
+  const sql = new Database(':memory:')
+  vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
+  vi.stubGlobal('requireUserId', async (event: { userId: string }) => event.userId)
+  vi.stubGlobal('readBody', async (event: { body: unknown }) => event.body)
+  vi.stubGlobal('broadcastSync', vi.fn())
+  vi.stubGlobal('createError', (e: { statusCode: number; message?: string }) => Object.assign(new Error(e.message), e))
+  vi.doMock('better-sqlite3', () => ({ default: function () { return sql } }))
+  vi.doMock('node:fs', async (original) => ({ ...await original<object>(), mkdirSync: () => {} }))
+  try {
+    // Dynamic on purpose: the DB module opens SQLite on evaluation, after the mock above.
+    const { default: post } = await import('../server/api/db/tasks.post')
+    sql.exec(`INSERT INTO projects (id,user_id,name,created_at,updated_at)
+      VALUES ('inbox','u1','Inbox','',''), ('inbox-u1','u1','Inbox','',''), ('inbox-u2','u2','Inbox','','')`)
+    return {
+      post: (body: unknown, userId = 'u1') => post({ body, userId } as Parameters<typeof post>[0]),
+      titles: () => sql.prepare('SELECT title FROM tasks ORDER BY rowid').pluck().all(),
+      close: () => sql.close(),
+    }
+  }
+  catch (err) {
+    sql.close()
+    throw err
+  }
+  finally {
+    vi.doUnmock('better-sqlite3')
+    vi.doUnmock('node:fs')
+  }
+}
+
+it('returns the same task for repeated keyed POSTs, scoped by user', async () => {
+  vi.resetModules()
+  const endpoint = await taskEndpoint()
+  try {
+    const body = { title: 'A', idempotencyKey: 'a-stable-key', labels: ['paint'], notifyTimes: [15] }
+    const task = await endpoint.post(body)
+    expect(await endpoint.post(body)).toEqual(task)
+    expect(endpoint.titles()).toEqual(['A'])
+    expect(task).not.toHaveProperty('idempotencyKey')
+
+    const other = await endpoint.post({ ...body, title: 'Other account' }, 'u2')
+    expect(other.id).not.toBe(task.id)
+    expect(await endpoint.post({ ...body, title: 'Other account' }, 'u2')).toEqual(other)
+    await endpoint.post({ title: 'Unkeyed' })
+    await endpoint.post({ title: 'Unkeyed' })
+    expect(endpoint.titles()).toEqual(['A', 'Other account', 'Unkeyed', 'Unkeyed'])
+  }
+  finally {
+    endpoint.close()
+  }
+})
+
 describe('assistant with Nuxt session already loaded', () => {
   // Vue is a dependency of Nuxt, not a direct dependency of the app.
   const require = createRequire(import.meta.url)
@@ -437,6 +491,37 @@ describe('assistant with Nuxt session already loaded', () => {
     expect(chat.composer.value).toBe('')
     expect(chat.error.value).toBeNull()
     expect(store.has(keyFor('u1'))).toBe(false)
+  })
+
+  it('retries a committed task once when refresh loses its response', async () => {
+    const chat = await boot()
+    const endpoint = await taskEndpoint()
+    try {
+      sendTurn.mockResolvedValue(reply({ ...paint, title: 'A' }, { ...paint, id: 't2', title: 'B' }))
+      await chat.send('Two tasks')
+      const written = Promise.withResolvers<void>()
+      const response = Promise.withResolvers<void>()
+      counters.addTask.mockImplementation(async (body) => { await endpoint.post(body) })
+      counters.addTask.mockImplementationOnce(async (body) => { await endpoint.post(body) })
+      counters.addTask.mockImplementationOnce(async (body) => {
+        await endpoint.post(body)
+        written.resolve()
+        await response.promise
+      })
+
+      const applying = chat.apply()
+      await written.promise
+      expect(endpoint.titles()).toEqual(['A', 'B'])
+      const restored = await boot()
+      response.reject(new Error('page unloaded after SQLite commit'))
+      expect(await applying).toBe(false)
+      expect(restored.draft.value.map(action => action.id)).toEqual(['t2'])
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.titles()).toEqual(['A', 'B'])
+    }
+    finally {
+      endpoint.close()
+    }
   })
 
   it('recovers only the unacknowledged action when refreshing between writes', async () => {
