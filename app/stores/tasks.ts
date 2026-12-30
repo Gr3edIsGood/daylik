@@ -41,9 +41,13 @@ export const useTasksStore = defineStore('tasks', {
       this.loaded = true
     },
 
-    async add(data: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>): Promise<Task> {
-      const task = await $fetch<Task>('/api/db/tasks', { method: 'POST', body: data })
-      this.items.push(task)
+    /** `idempotencyKey`: a retry with the same key returns the task created first. */
+    async add(data: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>, options: { idempotencyKey?: string } = {}): Promise<Task> {
+      const task = await $fetch<Task>('/api/db/tasks', { method: 'POST', body: { ...data, ...options } })
+      // A keyed retry can return a task this list already holds.
+      const index = this.items.findIndex(t => t.id === task.id)
+      if (index >= 0) this.items[index] = task
+      else this.items.push(task)
       return task
     },
 

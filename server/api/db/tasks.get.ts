@@ -39,7 +39,7 @@ export default defineEventHandler(async (event) => {
       .forEach(u => { nameMap[u.id] = u.displayName || u.username })
   }
 
-  return rows.map(r => ({
+  return rows.map(({ idempotencyKey: _key, ...r }) => ({
     ...r,
     labels:             JSON.parse(r.labels),
     notifyTimes:        r.notifyTimes ? JSON.parse(r.notifyTimes) : [],
