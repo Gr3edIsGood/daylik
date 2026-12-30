@@ -1,7 +1,12 @@
 <script setup lang="ts">
+import { PLUS_API, PLUS_LIMITS, type PlusPublicResponse } from '#shared/plus'
+
 definePageMeta({ layout: false })   // marketing page: none of the app chrome
 
 const { t, locale, setLocale } = useI18n()
+const { data: plus } = useFetch<PlusPublicResponse>(PLUS_API.public.path, { lazy: true })
+const plusEnabled = computed(() => plus.value?.enabled === true)
+const trialDays = PLUS_LIMITS.trialMs / (24 * 60 * 60 * 1000)
 
 // `scroll-behavior` and the canonical URL live on elements no page markup can
 // reach, so the anchor navigation below needs useHead to stay smooth.
@@ -15,12 +20,11 @@ const navLinks = computed(() => [
   { href: '#why',   label: t('landing.nav_why') },
   { href: '#views', label: t('landing.nav_views') },
   { href: '#how',   label: t('landing.nav_how') },
-  { href: '#plus',  label: t('landing.nav_plus') },
+  ...(plusEnabled.value ? [{ href: '#plus', label: 'Daylik+' }] : []),
 ])
 
 const reasons = computed(() => [
   { title: t('landing.why_one_title'),      body: t('landing.why_one_body') },
-  { title: t('landing.why_talk_title'),     body: t('landing.why_talk_body') },
   { title: t('landing.why_together_title'), body: t('landing.why_together_body') },
 ])
 
@@ -38,9 +42,8 @@ const steps = computed(() => [
 ])
 
 const plusItems = computed(() => [
-  t('landing.plus_item_sync'),
-  t('landing.plus_item_voice'),
-  t('landing.plus_item_digest'),
+  t('landing.plus_item_assistant', { count: PLUS_LIMITS.assistantTurns }),
+  t('landing.plus_item_backups'),
 ])
 </script>
 
@@ -155,12 +158,13 @@ const plusItems = computed(() => [
               <NuxtLink to="/auth">{{ t('landing.cta_open') }}</NuxtLink>
             </UiButton>
           </div>
-          <div>
-            <h2 class="text-title font-semibold">{{ t('landing.plus_price') }}</h2>
+          <div v-if="plusEnabled">
+            <h2 class="text-title font-semibold">Daylik+</h2>
+            <p class="mt-3 font-semibold">{{ t('landing.plus_price', PLUS_LIMITS.monthlyPrices) }}</p>
             <ul class="rows mt-3">
               <li v-for="item in plusItems" :key="item" class="py-3">{{ item }}</li>
             </ul>
-            <p class="mt-3 max-w-[60ch] text-xs text-muted-foreground">{{ t('landing.plus_note') }}</p>
+            <p class="mt-3 max-w-[60ch] text-muted-foreground">{{ t('landing.plus_note', { days: trialDays }) }}</p>
           </div>
         </div>
       </section>
@@ -172,6 +176,9 @@ const plusItems = computed(() => [
         <span class="font-semibold text-foreground">daylik</span>
         <span>{{ t('landing.footer_tagline') }}</span>
         <NuxtLink to="/licenses" class="transition-colors hover:text-foreground min-[900px]:ml-auto">{{ t('landing.footer_licenses') }}</NuxtLink>
+        <NuxtLink to="/terms" class="transition-colors hover:text-foreground">{{ t('legal.terms.title') }}</NuxtLink>
+        <NuxtLink to="/privacy" class="transition-colors hover:text-foreground">{{ t('legal.privacy.title') }}</NuxtLink>
+        <NuxtLink to="/refunds" class="transition-colors hover:text-foreground">{{ t('legal.refunds.title') }}</NuxtLink>
         <NuxtLink to="/auth" class="text-foreground underline underline-offset-4">{{ t('landing.cta_open') }}</NuxtLink>
       </div>
     </footer>
