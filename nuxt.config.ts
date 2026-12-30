@@ -4,11 +4,13 @@ import tailwindcss from '@tailwindcss/vite'
 // The app is a client-rendered SPA (ssr: false), so crawlers only ever see the
 // static shell that Nuxt bakes at build time. Everything below therefore lives
 // in `app.head` (baked into index.html) rather than in a runtime composable.
+// The shell is Russian, the audience's language; app.vue swaps in English for
+// visitors who use it. Keep the texts equal to `seo` in i18n/ru.json.
 const SITE_URL   = 'https://dayliker.com'
 const SITE_NAME  = 'Daylik'
-const SITE_TITLE = 'Daylik — personal productivity: routines, tasks, projects, people'
-const SITE_DESC  = 'Daylik is a personal productivity app: daily routines with streaks, tasks and projects, a people CRM, a reading library and voice capture. Installable PWA that works offline.'
-const OG_IMAGE   = `${SITE_URL}/og-image.png`
+const SITE_TITLE = 'Daylik — спокойный планировщик на каждый день'
+const SITE_DESC  = 'Задачи, привычки и проекты в одном списке на день. Скажите обычными словами, что на вас висит, — Daylik разложит по местам. Бесплатно, в браузере.'
+const OG_IMAGE   = `${SITE_URL}/og-image-ru.png`
 
 // Authenticated surfaces. The SPA shell is byte-identical for every route, so
 // letting crawlers index them would only create duplicate content.
@@ -35,7 +37,7 @@ export default defineNuxtConfig({
 
   app: {
     head: {
-      htmlAttrs: { lang: 'en' },
+      htmlAttrs: { lang: 'ru' },
       title: SITE_TITLE,
       link: [
         { rel: 'canonical', href: `${SITE_URL}/` },
@@ -70,16 +72,16 @@ export default defineNuxtConfig({
         { property: 'og:image:type', content: 'image/png' },
         { property: 'og:image:width', content: '1200' },
         { property: 'og:image:height', content: '630' },
-        { property: 'og:image:alt', content: `${SITE_NAME} — personal productivity app` },
-        { property: 'og:locale', content: 'en_US' },
-        { property: 'og:locale:alternate', content: 'ru_RU' },
+        { property: 'og:image:alt', content: SITE_TITLE },
+        { property: 'og:locale', content: 'ru_RU' },
+        { property: 'og:locale:alternate', content: 'en_US' },
 
         // Twitter / X
         { name: 'twitter:card', content: 'summary_large_image' },
         { name: 'twitter:title', content: SITE_TITLE },
         { name: 'twitter:description', content: SITE_DESC },
         { name: 'twitter:image', content: OG_IMAGE },
-        { name: 'twitter:image:alt', content: `${SITE_NAME} — personal productivity app` },
+        { name: 'twitter:image:alt', content: SITE_TITLE },
       ],
       script: [
         {
@@ -92,17 +94,16 @@ export default defineNuxtConfig({
             description: SITE_DESC,
             applicationCategory: 'ProductivityApplication',
             operatingSystem: 'Web, iOS, Android',
-            inLanguage: ['en', 'ru'],
+            inLanguage: ['ru', 'en'],
             image: OG_IMAGE,
-            offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+            offers: { '@type': 'Offer', price: '0', priceCurrency: 'RUB' },
             featureList: [
-              'Daily routines with streaks',
-              'Tasks and projects',
-              'People CRM with contact notes',
-              'Reading library',
-              'Voice capture',
-              'Expense tracking',
-              'Offline-capable PWA',
+              'Привычки со стриками',
+              'Задачи и проекты',
+              'Контакты с заметками',
+              'Библиотека',
+              'Голосовой ввод',
+              'Учёт расходов',
             ],
           }),
         },
@@ -185,8 +186,8 @@ export default defineNuxtConfig({
       id: '/',
       name: 'Daylik',
       short_name: 'Daylik',
-      description: 'Personal productivity — routines, tasks, projects, people.',
-      lang: 'en',
+      description: SITE_DESC,
+      lang: 'ru',
       dir: 'ltr',
       categories: ['productivity', 'lifestyle', 'utilities'],
       theme_color: '#ffffff',

@@ -4,10 +4,11 @@ import { users, projects } from '../../db/schema'
 import { eq } from 'drizzle-orm'
 
 export default defineEventHandler(async (event) => {
-  const { username, password, displayName } = await readBody<{
+  const { username, password, displayName, signupSource } = await readBody<{
     username: string
     password: string
     displayName?: string
+    signupSource?: unknown
   }>(event)
 
   if (!username?.trim()) {
@@ -37,6 +38,7 @@ export default defineEventHandler(async (event) => {
     username:     username.trim().toLowerCase(),
     displayName:  displayName?.trim() || username.trim(),
     passwordHash,
+    signupSource: typeof signupSource === 'string' ? signupSource.trim().slice(0, 100) || null : null,
     createdAt:    now,
   }).run()
 
