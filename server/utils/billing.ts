@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../db/index'
-import { billingEvents, payments, subscriptions } from '../db/schema'
+import { billingEvents, payments, pushSubscriptions, subscriptions } from '../db/schema'
 import {
   PLUS_LIMITS,
   type BillingCancelResponse,
@@ -13,6 +13,7 @@ import {
   type SubscriptionStatus,
 } from '../../shared/plus'
 import { isBillingAvailable, isPlusEnabled, plusSettings } from './entitlements'
+import { isPushConfigured, sendPush } from './push'
 import {
   cancelLavaSubscription,
   createLavaInvoice,
@@ -254,6 +255,12 @@ interface SubscriptionChange {
   cancelledAt?: number
   endedAt?: number
   at: number
+  /**
+   * Applies a revocation even if a newer event was already applied: a full
+   * refund or chargeback of the payment for the current period voids it, so
+   * a cancellation delivered first must not keep that period open.
+   */
+  force?: boolean
 }
 
 /**
@@ -261,8 +268,9 @@ interface SubscriptionChange {
  * than once, so the newest event decides the status — a renewal paid after a
  * failure was applied revives access — with two exceptions: an event older
  * than the newest applied one (`lastEventAt`) only fills owner details and
- * never rolls the status or the paid period back, and a revocation (full
- * refund or chargeback) stays final. The paid period only grows.
+ * never rolls the status or the paid period back (unless `force` revokes it),
+ * and a revocation (full refund or chargeback) stays final. The paid period
+ * only grows.
  */
 function applySubscriptionChange(tx: Tx, id: string, change: SubscriptionChange) {
   const now = Date.now()
@@ -285,7 +293,7 @@ function applySubscriptionChange(tx: Tx, id: string, change: SubscriptionChange)
   }
   // Deliveries arrive out of order: an event older than the newest applied one
   // may only fill owner details, never roll the status or the period back.
-  if (change.at < (row.lastEventAt ?? 0)) {
+  if (change.at < (row.lastEventAt ?? 0) && !(change.force && change.status === 'revoked')) {
     if (change.userId && !row.userId) {
       tx.update(subscriptions).set({ userId: change.userId }).where(and(
         eq(subscriptions.id, id),
@@ -298,7 +306,8 @@ function applySubscriptionChange(tx: Tx, id: string, change: SubscriptionChange)
   // renewal that paid for the next period must not win); only a revocation —
   // a full refund or a chargeback — stays final.
   const current = row.status as SubscriptionStatus
-  const status = change.at > (row.lastEventAt ?? 0) && current !== 'revoked'
+  const status = change.force && change.status === 'revoked' ? 'revoked'
+    : change.at > (row.lastEventAt ?? 0) && current !== 'revoked'
     ? change.status
     // Same provider timestamp: deterministic tie-break by severity.
     : SUBSCRIPTION_RANK[change.status] > SUBSCRIPTION_RANK[current] ? change.status : current
@@ -314,8 +323,34 @@ function applySubscriptionChange(tx: Tx, id: string, change: SubscriptionChange)
   }).where(eq(subscriptions.id, id)).run()
 }
 
-/** First payment of a subscription (payment.success / payment.failed). */
-function applyFirstPayment(tx: Tx, object: LavaObject, at: number, succeeded: boolean) {
+/**
+ * Whether a payment paid at `paidAt` bought the subscription's current period:
+ * no other payment of the subscription succeeded later. Revoking it voids the
+ * access that period gives, whatever order the events arrive in.
+ */
+function isCurrentPayment(tx: Tx, subscriptionId: string, paymentRowId: string, paidAt: number): boolean {
+  return !tx.select({ id: payments.id }).from(payments).where(and(
+    eq(payments.providerSubscriptionId, subscriptionId),
+    eq(payments.status, 'succeeded'),
+    gt(payments.lastEventAt, paidAt),
+    ne(payments.id, paymentRowId),
+  )).get()
+}
+
+/** Revocation recorded before the payment it voids: applied once the payment arrives. */
+function revokeLatePayment(tx: Tx, subscriptionId: string, payment: { id: string }, at: number) {
+  applySubscriptionChange(tx, subscriptionId, {
+    status: 'revoked', at, force: isCurrentPayment(tx, subscriptionId, payment.id, at),
+  })
+}
+
+/**
+ * First payment of a subscription (payment.success / payment.failed). Returns
+ * the provider id of a newly paid payment that has no Daylik owner.
+ */
+function applyFirstPayment(tx: Tx, object: LavaObject, at: number, succeeded: boolean): string | undefined {
+  const previous = tx.select({ status: payments.status }).from(payments)
+    .where(eq(payments.providerPaymentId, object.id)).get()?.status
   const payment = recordPayment(tx, {
     providerPaymentId: object.id,
     kind: 'external',
@@ -325,10 +360,9 @@ function applyFirstPayment(tx: Tx, object: LavaObject, at: number, succeeded: bo
     at,
   })
   if (!succeeded || !object.subscriptionId) return
-  if (!payment.userId) {
-    // Bought on the public lava.top page rather than through Daylik: kept for the seller, grants nobody access.
-    console.warn(`[billing] payment ${object.id} has no Daylik owner; stored without access`)
-  }
+  // Bought on the public lava.top page rather than through Daylik: kept for the seller, grants nobody access.
+  const ownerless = !payment.userId && previous !== 'succeeded' && payment.status === 'succeeded'
+  if (!payment.userId) console.warn(`[billing] payment ${object.id} has no Daylik owner; stored without access`)
 
   applySubscriptionChange(tx, object.subscriptionId, {
     status: 'active',
@@ -342,9 +376,8 @@ function applyFirstPayment(tx: Tx, object: LavaObject, at: number, succeeded: bo
     tx.update(payments).set({ userId: payment.userId })
       .where(and(eq(payments.providerSubscriptionId, object.subscriptionId), isNull(payments.userId))).run()
   }
-  if (payment.status === 'refunded' || payment.status === 'chargeback') {
-    applySubscriptionChange(tx, object.subscriptionId, { status: 'revoked', at })
-  }
+  if (payment.status === 'refunded' || payment.status === 'chargeback') revokeLatePayment(tx, object.subscriptionId, payment, at)
+  return ownerless ? object.id : undefined
 }
 
 /** Renewal result: sent once per renewal, after a success or after the last failed attempt. */
@@ -375,9 +408,7 @@ function applyRenewal(tx: Tx, object: LavaObject, at: number, succeeded: boolean
     periodEndsAt: addBillingMonth(object.createdAt ?? object.processedAt ?? at),
     at,
   })
-  if (payment.status === 'refunded' || payment.status === 'chargeback') {
-    applySubscriptionChange(tx, subscriptionId, { status: 'revoked', at })
-  }
+  if (payment.status === 'refunded' || payment.status === 'chargeback') revokeLatePayment(tx, subscriptionId, payment, at)
 }
 
 /**
@@ -425,13 +456,20 @@ function applySubscriptionObject(
 function revokePayment(tx: Tx, object: LavaObject, at: number, status: 'refunded' | 'chargeback') {
   const providerPaymentId = object.paymentIntentId ?? object.renewalId
   if (!providerPaymentId) return
+  const before = tx.select({ status: payments.status, lastEventAt: payments.lastEventAt }).from(payments)
+    .where(eq(payments.providerPaymentId, providerPaymentId)).get()
   // Unknown payments are kept, so a payment.success arriving later stays revoked.
   const payment = recordPayment(tx, { providerPaymentId, kind: 'external', status, at })
   const subscriptionId = object.subscriptionId ?? payment.providerSubscriptionId
-  if (subscriptionId) applySubscriptionChange(tx, subscriptionId, { status: 'revoked', endedAt: at, at })
+  if (!subscriptionId) return
+  // The time the payment succeeded; only a paid payment can void a period.
+  const paidAt = before?.status === 'succeeded' ? before.lastEventAt : null
+  const force = paidAt != null && isCurrentPayment(tx, subscriptionId, payment.id, paidAt)
+  applySubscriptionChange(tx, subscriptionId, { status: 'revoked', endedAt: at, at, force })
 }
 
-function applyEvent(tx: Tx, type: string, object: LavaObject, at: number) {
+/** Applies one event; returns the provider id of a new payment without a Daylik owner. */
+function applyEvent(tx: Tx, type: string, object: LavaObject, at: number): string | undefined {
   const offerId = plusSettings().lava.offerId
   // The seller's other lava.top products report to the same webhook.
   if (offerId && object.product?.offer?.id && object.product.offer.id !== offerId) return
@@ -439,16 +477,17 @@ function applyEvent(tx: Tx, type: string, object: LavaObject, at: number) {
   switch (type) {
     case 'payment.success': return applyFirstPayment(tx, object, at, true)
     case 'payment.failed': return applyFirstPayment(tx, object, at, false)
-    case 'subscription.recurring.payment.success': return applyRenewal(tx, object, at, true)
-    case 'subscription.recurring.payment.failed': return applyRenewal(tx, object, at, false)
+    case 'subscription.recurring.payment.success': applyRenewal(tx, object, at, true); return
+    case 'subscription.recurring.payment.failed': applyRenewal(tx, object, at, false); return
     case 'subscription.cancelled':
     case 'subscription.expired':
-      return applySubscriptionObject(tx, object.id, object, at, type)
+      applySubscriptionObject(tx, object.id, object, at, type)
+      return
     case 'refund.success':
       // A partial refund leaves the subscription in place.
       if (object.type === 'FULL') revokePayment(tx, object, at, 'refunded')
       return
-    case 'chargeback.initiated': return revokePayment(tx, object, at, 'chargeback')
+    case 'chargeback.initiated': revokePayment(tx, object, at, 'chargeback'); return
     default: // donations and future event types: stored, nothing to apply
   }
 }
@@ -482,8 +521,9 @@ export function processBillingWebhook(raw: Buffer, signature: string | undefined
   if (!parsed.success) throw new BillingRequestError(400, 'billing_invalid_request')
   const { eventId, eventType, createdAt, data: { object } } = parsed.data
 
+  let result: { duplicate: boolean; ownerless?: string }
   try {
-    return db.transaction((tx) => {
+    result = db.transaction((tx) => {
       tx.insert(billingEvents).values({
         eventId,
         eventType,
@@ -497,9 +537,9 @@ export function processBillingWebhook(raw: Buffer, signature: string | undefined
         .where(eq(billingEvents.eventId, eventId)).get()
       if (stored?.processedAt != null) return { duplicate: true }
 
-      applyEvent(tx, eventType, object, createdAt)
+      const ownerless = applyEvent(tx, eventType, object, createdAt)
       tx.update(billingEvents).set({ processedAt: now, error: null }).where(eq(billingEvents.eventId, eventId)).run()
-      return { duplicate: false }
+      return { duplicate: false, ownerless }
     }, { behavior: 'immediate' })
   }
   catch (err) {
@@ -509,6 +549,49 @@ export function processBillingWebhook(raw: Buffer, signature: string | undefined
     db.insert(billingEvents).values({ eventId, eventType, occurredAt: createdAt, receivedAt: now, payload, error: message })
       .onConflictDoUpdate({ target: billingEvents.eventId, set: { error: message } }).run()
     throw new BillingRequestError(500, 'billing_event_failed')
+  }
+  // After the commit and without waiting: the provider gets its answer whatever the push service does.
+  if (result.ownerless) {
+    const sending = notifyOwnerlessPayment(result.ownerless)
+    pendingNotifications.add(sending)
+    void sending.finally(() => pendingNotifications.delete(sending))
+  }
+  return { duplicate: result.duplicate }
+}
+
+const pendingNotifications = new Set<Promise<void>>()
+
+/** Resolves once every notification started so far has been sent or has failed. */
+export async function billingNotificationsSettled(): Promise<void> {
+  await Promise.all(pendingNotifications)
+}
+
+/**
+ * Tells the service owner (PLUS_OWNER_USER_ID) by web push that a payment has
+ * no Daylik owner. Says nothing about the buyer: no email or other personal data.
+ */
+async function notifyOwnerlessPayment(providerPaymentId: string) {
+  try {
+    const ownerId = plusSettings().ownerUserId
+    const recipients = ownerId && isPushConfigured()
+      ? db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, ownerId)).all()
+      : []
+    if (!recipients.length) return
+    const payment = db.select({ amountMinor: payments.amountMinor, currency: payments.currency }).from(payments)
+      .where(eq(payments.providerPaymentId, providerPaymentId)).get()
+    const amount = payment?.amountMinor != null && payment.currency
+      ? ` ${(payment.amountMinor / 100).toFixed(2)} ${payment.currency}`
+      : ''
+    const payload = {
+      title: 'Daylik+: оплата без владельца',
+      body: `Платёж${amount} ${providerPaymentId} оплачен не через Daylik; доступ не выдан.`,
+      tag: `billing-ownerless-${providerPaymentId}`,
+      url: '/',
+    }
+    for (const recipient of recipients) await sendPush(recipient, payload)
+  }
+  catch (err) {
+    console.warn('[billing] ownerless payment notification failed:', err instanceof Error ? err.message : String(err))
   }
 }
 

@@ -19,6 +19,18 @@ import type * as Entitlements from '../server/utils/entitlements'
 // <cwd>/.data/daylik.db on import, and the API handlers import it, so every
 // server module is loaded below, after the chdir into the temporary directory;
 // static imports of them would open the wrong database.
+// Web push leaves the process through this module; the tests read what was sent.
+const push = vi.hoisted(() => ({ sent: [] as Array<{ endpoint: string; payload: string }>, fail: null as Error | null }))
+vi.mock('web-push', () => ({
+  default: {
+    setVapidDetails: () => {},
+    sendNotification: async (sub: { endpoint: string }, payload: string) => {
+      if (push.fail) throw push.fail
+      push.sent.push({ endpoint: sub.endpoint, payload })
+    },
+  },
+}))
+
 const originalCwd = process.cwd()
 const workDir = mkdtempSync(join(tmpdir(), 'daylik-billing-'))
 // h3 is a dependency of nuxt, not of the project; load the copy the app uses.
@@ -565,6 +577,70 @@ describe('webhook events', () => {
     expect(ent.getAccess(user).allowed).toBe(false)
   })
 
+  describe('full revocation of the current payment, in any delivery order relative to the cancellation', () => {
+    const march = '2027-03-01T00:00:00Z'
+    const refundedAt = '2027-03-06T00:00:00Z'
+    const cancelledAt = '2027-03-07T00:00:00Z'
+    const april = '2027-04-01T00:00:00Z'
+    const orders = [
+      ['payment', 'cancellation', 'revocation'],
+      ['payment', 'revocation', 'cancellation'],
+      ['cancellation', 'payment', 'revocation'],
+      ['revocation', 'cancellation', 'payment'],
+      ['cancellation', 'revocation', 'payment'],
+    ] as const
+
+    async function scenario(kind: 'refund' | 'chargeback' | 'partial refund', order: readonly string[]) {
+      const { user, intentId, subscriptionId } = await paidUser(false)
+      const events = {
+        payment: fake.event('payment.success', { id: intentId, subscriptionId, processedAt: march }, Date.parse(march)),
+        cancellation: fake.event('subscription.cancelled', {
+          id: subscriptionId, status: 'ACTIVE', firstPaymentIntentId: intentId, cancelledAt, accessEndsAt: april,
+        }, Date.parse(cancelledAt)),
+        revocation: kind === 'chargeback'
+          ? fake.event('chargeback.initiated', { id: randomUUID(), paymentIntentId: intentId }, Date.parse(refundedAt))
+          : fake.event('refund.success', {
+            id: randomUUID(), paymentIntentId: intentId, type: kind === 'refund' ? 'FULL' : 'PARTIAL',
+          }, Date.parse(refundedAt)),
+      }
+      const delivered = order.map(name => events[name as keyof typeof events])
+      expect((await deliver(delivered)).map(result => result.status)).toEqual([200, 200, 200])
+      // The provider still shows the cancelled subscription with paid time left.
+      Object.assign(fake.subscriptions.get(subscriptionId), { status: 'ACTIVE', cancelledAt, accessEndsAt: april })
+      return { user, intentId, subscriptionId, delivered }
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2027-03-15T12:00:00Z'))
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it.each(orders.flatMap(order => (['refund', 'chargeback'] as const).map(kind => [kind, order.join(' → ')] as const)))(
+      'a full %s ends access: %s',
+      async (kind, order) => {
+        const { user, intentId, subscriptionId, delivered } = await scenario(kind, order.split(' → '))
+
+        expect(paymentByProvider(intentId)!.status).toBe(kind === 'refund' ? 'refunded' : 'chargeback')
+        expect(subscription(subscriptionId)!.status).toBe('revoked')
+        expect(ent.getAccess(user)).toMatchObject({ state: 'expired', allowed: false })
+
+        // Neither a repeated delivery nor a reconciliation brings it back.
+        await deliver(delivered)
+        expect((await billing.reconcileSubscriptions()).failed).toBe(0)
+        expect(subscription(subscriptionId)!.status).toBe('revoked')
+        expect(ent.getAccess(user).allowed).toBe(false)
+      },
+    )
+
+    it('a partial refund keeps the cancelled paid period', async () => {
+      const { user, intentId } = await scenario('partial refund', ['payment', 'cancellation', 'revocation'])
+
+      expect(paymentByProvider(intentId)!.status).toBe('succeeded')
+      expect(ent.getAccess(user)).toMatchObject({ state: 'cancelled', allowed: true, accessEndsAt: Date.parse(april) })
+    })
+  })
+
   it('stores a payment made outside Daylik without an owner, even with a known buyer email', async () => {
     const user = addUser()
     await checkout(user, { email: 'shared@example.com', currency: 'RUB' })
@@ -585,6 +661,86 @@ describe('webhook events', () => {
     const donation = fake.event('donation.success', { id: randomUUID() })
     expect((await fake.deliver(donation)).status).toBe(200)
     expect(raw.prepare(`SELECT processed_at FROM billing_events WHERE event_id = ?`).get(donation.eventId)).toMatchObject({ processed_at: expect.any(Number) })
+  })
+})
+
+describe('payment without a Daylik owner', () => {
+  const ENDPOINT = `https://push.example/${randomUUID()}`
+  let OWNER: string
+
+  beforeAll(() => {
+    // The service owner is a Daylik user like any other, with no Daylik+ of their own.
+    OWNER = addUser()
+    raw.prepare(`INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, 'p256dh', 'auth', '2027-01-01T00:00:00Z')`)
+      .run(randomUUID(), OWNER, ENDPOINT)
+  })
+  beforeEach(() => {
+    Object.assign(process.env, { PLUS_OWNER_USER_ID: OWNER, VAPID_PUBLIC_KEY: 'public', VAPID_PRIVATE_KEY: 'private' })
+    push.sent.length = 0
+    push.fail = null
+  })
+  afterEach(() => {
+    for (const name of ['PLUS_OWNER_USER_ID', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY']) delete process.env[name]
+    push.fail = null
+  })
+
+  const flush = () => billing.billingNotificationsSettled()
+  const sentTo = (endpoint: string) => push.sent.filter(sent => sent.endpoint === endpoint)
+
+  it('sends the service owner one web push per payment, without the buyer\'s personal data, and grants nobody access', async () => {
+    const [event] = await fake.externalPurchase({ email: 'private.buyer@example.com', offerId: OFFER_ID })
+    const object = event!.data.object
+    await flush()
+    expect(sentTo(ENDPOINT)).toHaveLength(1)
+
+    const payload = JSON.parse(sentTo(ENDPOINT)[0]!.payload) as { title: string; body: string }
+    expect(payload.body).toContain(object.id)
+    const text = JSON.stringify(payload)
+    expect(text).not.toContain('private.buyer')
+    expect(text).not.toContain('example.com')
+    expect(text).not.toContain(object.subscriptionId)
+
+    // A repeated delivery and a second success event for the same payment send nothing more.
+    expect(JSON.parse((await fake.deliver(event!)).body as string)).toEqual({ ok: true, duplicate: true })
+    await fake.deliver(fake.event('payment.success', object))
+    await flush()
+    expect(sentTo(ENDPOINT)).toHaveLength(1)
+
+    expect(paymentByProvider(object.id)).toMatchObject({ status: 'succeeded', user_id: null })
+    expect(subscription(object.subscriptionId)).toMatchObject({ user_id: null })
+    expect(ent.getAccess(OWNER).allowed).toBe(false)
+  })
+
+  it('answers the webhook and keeps the payment when the push fails', async () => {
+    push.fail = Object.assign(new Error('push service down'), { statusCode: 500 })
+    const warn = vi.mocked(console.warn)
+    const [event] = await fake.externalPurchase({ offerId: OFFER_ID, deliver: false })
+
+    const result = await fake.deliver(event!)
+    await flush()
+
+    expect(result.status).toBe(200)
+    expect(paymentByProvider(event!.data.object.id)).toMatchObject({ status: 'succeeded', user_id: null })
+    expect(warn).toHaveBeenCalledWith('[push] send failed:', 500, expect.any(String))
+  })
+
+  it.each([
+    ['without PLUS_OWNER_USER_ID', () => delete process.env.PLUS_OWNER_USER_ID],
+    ['when the owner has no push subscription', () => { process.env.PLUS_OWNER_USER_ID = randomUUID() }],
+  ])('only logs %s', async (_, setup) => {
+    setup()
+    const warn = vi.mocked(console.warn)
+    const [event] = await fake.externalPurchase({ offerId: OFFER_ID })
+    await flush()
+
+    expect(push.sent).toHaveLength(0)
+    expect(warn).toHaveBeenCalledWith(`[billing] payment ${event!.data.object.id} has no Daylik owner; stored without access`)
+  })
+
+  it('sends nothing for a payment made through Daylik', async () => {
+    await paidUser()
+    await flush()
+    expect(push.sent).toHaveLength(0)
   })
 })
 

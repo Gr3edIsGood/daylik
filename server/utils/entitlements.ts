@@ -46,6 +46,8 @@ export function plusSettings() {
     },
     seller: { name: env('PLUS_SELLER_NAME'), inn: env('PLUS_SELLER_INN') },
     supportContact: env('PLUS_SUPPORT_CONTACT'),
+    /** Daylik user who gets a web push about payments without a Daylik owner. */
+    ownerUserId: env('PLUS_OWNER_USER_ID'),
   }
 }
 
