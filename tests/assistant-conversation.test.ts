@@ -58,13 +58,19 @@ async function settle() {
 }
 
 const counters = vi.hoisted(() => ({
-  project: 0, task: 0, failTask: false, addTask: vi.fn<(body: { title: string; projectId: string; idempotencyKey?: string }) => Promise<void>>(),
+  project: 0, projects: [] as Array<{ id: string }>, task: 0, failTask: false, addTask: vi.fn<(body: { title: string; projectId: string; idempotencyKey?: string }) => Promise<unknown>>(),
+  updateTask: vi.fn<(id: string, data: Record<string, unknown>) => Promise<unknown>>(),
 }))
 
 vi.mock('../app/stores/projects', () => ({
   useProjectsStore: () => ({
-    add: async () => ({ id: `project-${++counters.project}` }),
-    items: [],
+    // Like the real store, a created project joins the list the app resolves ids against.
+    add: async () => {
+      const p = { id: `project-${++counters.project}` }
+      counters.projects.push(p)
+      return p
+    },
+    items: counters.projects,
     inboxId: 'inbox',
   }),
 }))
@@ -72,9 +78,11 @@ vi.mock('../app/stores/tasks', () => ({
   useTasksStore: () => ({
     add: async (body: Parameters<typeof counters.addTask>[0], options?: { idempotencyKey?: string }) => {
       if (counters.failTask) throw new Error('offline')
-      await counters.addTask({ ...body, ...options })
+      const task = await counters.addTask({ ...body, ...options })
       counters.task++
+      return task
     },
+    update: async (id: string, data: Record<string, unknown>) => { await counters.updateTask(id, data) },
   }),
 }))
 vi.mock('../app/stores/routines', () => ({ useRoutinesStore: () => ({}) }))
@@ -110,8 +118,10 @@ async function fresh() {
 
 beforeEach(() => {
   counters.project = 0
+  counters.projects.length = 0
   counters.task = 0
   counters.addTask.mockReset()
+  counters.updateTask.mockReset()
   store.clear()
   session.value = { user: { id: 'u1' } }
   sendTurn.mockReset()
@@ -335,8 +345,10 @@ async function taskEndpoint() {
     sql.exec(`INSERT INTO projects (id,user_id,name,created_at,updated_at)
       VALUES ('inbox','u1','Inbox','',''), ('inbox-u1','u1','Inbox','',''), ('inbox-u2','u2','Inbox','','')`)
     return {
-      post: (body: unknown, userId = 'u1') => post({ body, userId } as Parameters<typeof post>[0]),
+      // Through JSON, as over HTTP: values that don't serialize are dropped, not passed on.
+      post: (body: unknown, userId = 'u1') => post({ body: JSON.parse(JSON.stringify(body)), userId } as Parameters<typeof post>[0]),
       titles: () => sql.prepare('SELECT title FROM tasks ORDER BY rowid').pluck().all(),
+      idOf: (title: string) => sql.prepare('SELECT id FROM tasks WHERE title = ?').pluck().get(title) as string,
       close: () => sql.close(),
     }
   }
@@ -518,6 +530,89 @@ describe('assistant with Nuxt session already loaded', () => {
       expect(restored.draft.value.map(action => action.id)).toEqual(['t2'])
       expect(await restored.apply()).toBe(true)
       expect(endpoint.titles()).toEqual(['A', 'B'])
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  /**
+   * Applies A and B; B's write commits in SQLite but its reply never reaches the tab, which
+   * reloads. Returns the reloaded chat with B still in the draft.
+   */
+  async function loseSecondReply(endpoint: Awaited<ReturnType<typeof taskEndpoint>>, bId: string) {
+    const chat = await boot()
+    sendTurn.mockResolvedValueOnce(reply({ ...paint, title: 'A' }, { ...paint, id: bId, title: 'B' }))
+    await chat.send('Two tasks')
+    const written = Promise.withResolvers<void>()
+    const response = Promise.withResolvers<void>()
+    counters.addTask.mockImplementation(body => endpoint.post(body))
+    counters.addTask.mockImplementationOnce(body => endpoint.post(body))
+    counters.addTask.mockImplementationOnce(async (body) => {
+      await endpoint.post(body)
+      written.resolve()
+      await response.promise
+    })
+    counters.updateTask.mockImplementation((id, data) => endpoint.post({ _action: 'update', id, ...data }))
+    const applying = chat.apply()
+    await written.promise
+    const restored = await boot()
+    response.reject(new Error('page unloaded after SQLite commit'))
+    await applying
+    expect(restored.draft.value.map(action => action.id)).toEqual([bId])
+    return restored
+  }
+
+  it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty'])('retries a committed task once when its card id is %s', async (bId) => {
+    const endpoint = await taskEndpoint()
+    try {
+      const restored = await loseSecondReply(endpoint, bId)
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.titles()).toEqual(['A', 'B'])
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('saves a card edited after its reply was lost into the one task', async () => {
+    const endpoint = await taskEndpoint()
+    try {
+      const restored = await loseSecondReply(endpoint, 't2')
+      restored.update('t2', { title: 'B edited' })
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.titles()).toEqual(['A', 'B edited'])
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('keeps the edited card in the draft when saving the edit fails', async () => {
+    const endpoint = await taskEndpoint()
+    try {
+      const restored = await loseSecondReply(endpoint, 't2')
+      restored.update('t2', { title: 'B edited' })
+      counters.updateTask.mockRejectedValueOnce(new Error('offline'))
+      expect(await restored.apply()).toBe(false)
+      expect(restored.error.value).toBe('voice.error_apply')
+      expect(restored.draft.value.map(action => action.title)).toEqual(['B edited'])
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.titles()).toEqual(['A', 'B edited'])
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('leaves later changes to the task alone on an unedited retry', async () => {
+    const endpoint = await taskEndpoint()
+    try {
+      const restored = await loseSecondReply(endpoint, 't2')
+      await endpoint.post({ _action: 'update', id: endpoint.idOf('B'), title: 'B renamed in Today' })
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.titles()).toEqual(['A', 'B renamed in Today'])
+      expect(counters.updateTask).not.toHaveBeenCalled()
     }
     finally {
       endpoint.close()

@@ -58,7 +58,7 @@ interface StoredConversation {
   /** Draft ids already written to the stores; never re-applied. */
   applied:  string[]
   /** Create keys by draft id, saved before the POST; a retry after a lost reply writes once. */
-  keys:     Record<string, string>
+  keys:     Array<[string, PendingWrite]>
   /** Text sitting in the composer; an in-flight turn's text lands here. */
   composer: string
   /** True when the tab closed while a turn was still in flight. */
@@ -81,8 +81,13 @@ const error     = ref<string | null>(null)
 const undoStack = shallowRef<Snapshot[]>([])
 /** Draft actions already written to the stores in this conversation. */
 const applied   = ref(new Set<string>())
-/** Idempotency keys of task creates by draft id; dropped once the server acknowledges the write. */
-const writeKeys = ref<Record<string, string>>({})
+/**
+ * A task create that may already have landed: its idempotency key and, once posted, the body
+ * it was first sent with. Keyed by draft id in a Map — ids come from the model, and a plain
+ * object would find inherited names such as `constructor` or `__proto__`.
+ */
+interface PendingWrite { key: string; sent?: string }
+const writeKeys = ref(new Map<string, PendingWrite>())
 
 /** The turn currently waiting for the server, so it can be cancelled cleanly. */
 interface Inflight { controller: AbortController; before: Snapshot; input: string }
@@ -220,9 +225,10 @@ function hydrate(id: string) {
       }))
     : []
   applied.value = new Set(Array.isArray(saved.applied) ? saved.applied.filter(s => typeof s === 'string') : [])
-  writeKeys.value = saved.keys && typeof saved.keys === 'object'
-    ? Object.fromEntries(Object.entries(saved.keys).filter(([, key]) => typeof key === 'string'))
-    : {}
+  writeKeys.value = new Map(Array.isArray(saved.keys)
+    ? saved.keys.filter((e): e is [string, PendingWrite] => Array.isArray(e) && typeof e[0] === 'string'
+      && typeof e[1]?.key === 'string' && (e[1].sent === undefined || typeof e[1].sent === 'string'))
+    : [])
   composer.value = typeof saved.composer === 'string' ? saved.composer : ''
   error.value = saved.interrupted ? 'voice.error_interrupted' : null
   phase.value = 'idle'
@@ -257,7 +263,7 @@ function resetForAccountChange(id: string | null) {
   selected.value = new Set()
   undoStack.value = []
   applied.value = new Set()
-  writeKeys.value = {}
+  writeKeys.value = new Map()
   phase.value = 'idle'
   composer.value = ''
   error.value = null
@@ -295,7 +301,7 @@ function persist() {
       selected: steady.selected,
       undo:     undoStack.value,
       applied:  [...applied.value],
-      keys:     writeKeys.value,
+      keys:     [...writeKeys.value],
       composer: inflight ? mergeIntoComposer(composer.value, inflight.input) : composer.value,
       // Kept until the user acts, so a second reload still shows why the text is back.
       interrupted: !!inflight || error.value === 'voice.error_interrupted',
@@ -408,7 +414,7 @@ export function useAssistant() {
         .map(a => a.id))
       // A pending key belongs to one card: the assistant may reuse an id for a different
       // task, and that one must be created, not answered with the earlier write.
-      writeKeys.value = Object.fromEntries(Object.entries(writeKeys.value).filter(([id]) => {
+      writeKeys.value = new Map([...writeKeys.value].filter(([id]) => {
         const before = draft.value.find(a => a.id === id)
         const after = res.draft.find(a => a.id === id)
         return before && after && JSON.stringify(before) === JSON.stringify(after)
@@ -496,8 +502,8 @@ export function useAssistant() {
         createdProjects.set(action.id, p.id)
         return
       }
-      case 'create_task':
-        await tasksStore.add({
+      case 'create_task': {
+        const body = {
           projectId:   projectRef(action.projectId),
           title:       action.title,
           description: action.description ?? undefined,
@@ -507,8 +513,29 @@ export function useAssistant() {
           dueTime:     action.dueTime ?? undefined,
           labels:      [],
           notifyTimes: action.notifyMins,
-        }, { idempotencyKey: writeKeys.value[action.id] })
+        } satisfies Parameters<typeof tasksStore.add>[0]
+        const pending = writeKeys.value.get(action.id)
+        const sent = JSON.stringify(body)
+        if (pending && pending.sent === undefined) {
+          writeKeys.value = new Map(writeKeys.value).set(action.id, { ...pending, sent })
+          persist()
+        }
+        const task = await tasksStore.add(body, { idempotencyKey: pending?.key })
+        // Edited after a send whose reply was lost: the keyed retry returns the task as first
+        // sent, so bring it to the card. An unedited retry leaves it alone, keeping later changes.
+        if (pending?.sent !== undefined && pending.sent !== sent) {
+          await tasksStore.update(task.id, {
+            projectId:   body.projectId,
+            title:       body.title,
+            description: action.description ?? null,
+            priority:    body.priority,
+            dueDate:     action.dueDate ?? null,
+            dueTime:     action.dueTime ?? null,
+            notifyTimes: body.notifyTimes,
+          } as Partial<Task>)
+        }
         return
+      }
       case 'update_task': {
         const { status, projectId, ...fields } = action.changes
         // null clears a date/time on the server; Task's optional fields can't say that in its type.
@@ -566,11 +593,15 @@ export function useAssistant() {
     const createdProjects = new Map<string, string>()
     // References to projects created in this run now point at the real project.
     const remap = (id: string | null | undefined) => (id && createdProjects.get(id)) || id
-    const unkeyed = ordered.filter(a => a.type === 'create_task' && !writeKeys.value[a.id])
+    const unkeyed = ordered.filter(a => a.type === 'create_task' && !writeKeys.value.has(a.id))
     if (unkeyed.length) {
-      // getRandomValues, unlike crypto.randomUUID, also works over plain HTTP.
-      const keys = unkeyed.map(a => [a.id, Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')])
-      writeKeys.value = { ...writeKeys.value, ...Object.fromEntries(keys) }
+      const next = new Map(writeKeys.value)
+      for (const a of unkeyed) {
+        // getRandomValues, unlike crypto.randomUUID, also works over plain HTTP.
+        const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+        next.set(a.id, { key })
+      }
+      writeKeys.value = next
       // Saved before the first POST: a retry after a lost reply reuses the key instead of writing twice.
       persist()
     }
@@ -580,7 +611,8 @@ export function useAssistant() {
         // Signed out or cleared meanwhile: the rest of the draft is gone, never write into a new conversation.
         if (generation !== owner) return false
         applied.value = new Set([...applied.value, action.id])
-        const { [action.id]: _written, ...pendingKeys } = writeKeys.value
+        const pendingKeys = new Map(writeKeys.value)
+        pendingKeys.delete(action.id)
         writeKeys.value = pendingKeys
         draft.value = draft.value
           .filter(a => a.id !== action.id)
