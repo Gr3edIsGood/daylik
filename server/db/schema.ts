@@ -9,6 +9,7 @@ export const users = sqliteTable('users', {
   passwordHash: text('password_hash').notNull(),
   signupSource: text('signup_source'),   // channel that brought the user; null for accounts older than the column
   createdAt:    text('created_at').notNull(),
+  trialStartedAt: integer('trial_started_at'),   // epoch ms of the first successful Plus assistant turn; set once
 })
 
 // ─── Projects ─────────────────────────────────────────────────────────────────
@@ -227,4 +228,79 @@ export const webauthnChallenges = sqliteTable('webauthn_challenges', {
   attemptId: text('attempt_id').primaryKey(),
   challenge: text('challenge').notNull(),
   expiresAt: integer('expires_at').notNull(),   // epoch ms
+})
+
+// ─── Daylik+ ──────────────────────────────────────────────────────────────────
+// All Plus timestamps are epoch ms. Status values are typed in shared/plus.ts.
+
+// Assistant turns counted against the rolling limit. A `reserved` row holds a
+// slot while the model runs; one left behind by a crashed process stops
+// counting after the reservation TTL (server/utils/entitlements.ts).
+export const aiUsage = sqliteTable('ai_usage', {
+  id:        integer('id').primaryKey({ autoIncrement: true }),
+  userId:    text('user_id').notNull(),
+  status:    text('status').notNull(),   // 'reserved' | 'used'
+  createdAt: integer('created_at').notNull(),
+})
+
+// One row per provider subscription. userId is null for a subscription bought
+// outside Daylik: it grants nobody access.
+export const subscriptions = sqliteTable('subscriptions', {
+  id:           text('id').primaryKey(),   // provider subscription id
+  userId:       text('user_id'),
+  status:       text('status').notNull(),  // SubscriptionStatus
+  currency:     text('currency'),
+  periodEndsAt: integer('period_ends_at').notNull(),   // end of the paid period
+  lastEventAt:  integer('last_event_at'),  // provider time of the newest applied event; older events must not overwrite state
+  cancelledAt:  integer('cancelled_at'),
+  endedAt:      integer('ended_at'),       // expired or revoked
+  createdAt:    integer('created_at').notNull(),
+  updatedAt:    integer('updated_at').notNull(),
+})
+
+// Payments, both invoices Daylik creates and ones reported by webhook. A
+// checkout row is inserted before the provider is called, so the unique
+// pending index (server/db/index.ts) blocks a second concurrent invoice.
+export const payments = sqliteTable('payments', {
+  id:                     text('id').primaryKey(),   // internal id
+  providerPaymentId:      text('provider_payment_id').unique(),   // null until the provider returns it
+  userId:                 text('user_id'),           // null when the owner is unknown
+  providerSubscriptionId: text('provider_subscription_id'),
+  kind:                   text('kind').notNull(),    // PaymentKind
+  status:                 text('status').notNull(),  // PaymentStatus
+  currency:               text('currency'),
+  amountMinor:            integer('amount_minor'),
+  buyerEmail:             text('buyer_email'),
+  expiresAt:              integer('expires_at'),     // payment link lifetime for pending checkouts
+  lastEventAt:            integer('last_event_at'),
+  createdAt:              integer('created_at').notNull(),
+  updatedAt:              integer('updated_at').notNull(),
+})
+
+// Webhook deliveries are at-least-once and unordered: deduplicate by eventId.
+export const billingEvents = sqliteTable('billing_events', {
+  eventId:                text('event_id').primaryKey(),
+  eventType:              text('event_type').notNull(),
+  providerPaymentId:      text('provider_payment_id'),
+  providerSubscriptionId: text('provider_subscription_id'),
+  occurredAt:             integer('occurred_at'),   // provider event time
+  receivedAt:             integer('received_at').notNull(),
+  processedAt:            integer('processed_at'),
+  error:                  text('error'),
+  payload:                text('payload').notNull(),   // raw verified body
+})
+
+// Backup metadata; the archive lives in external storage under storageKey.
+export const backups = sqliteTable('backups', {
+  id:            text('id').primaryKey(),
+  userId:        text('user_id').notNull(),
+  storageKey:    text('storage_key').notNull().unique(),
+  status:        text('status').notNull(),   // BackupStatus
+  isSafety:      integer('is_safety', { mode: 'boolean' }).notNull().default(false),   // taken right before a restore
+  formatVersion: integer('format_version').notNull(),
+  sizeBytes:     integer('size_bytes'),
+  sha256:        text('sha256'),
+  counts:        text('counts'),             // JSON AccountDataCounts, for the pre-restore summary
+  createdAt:     integer('created_at').notNull(),
+  expiresAt:     integer('expires_at').notNull(),   // retention end; deleted afterwards
 })

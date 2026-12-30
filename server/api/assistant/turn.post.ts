@@ -10,15 +10,19 @@ export default defineEventHandler(async (event): Promise<TurnResponse> => {
     throw createError({ statusCode: 400, message: 'Invalid assistant request' })
   }
 
-  const ctx = loadAssistantContext(userId, parsed.data.locale)
   const started = Date.now()
   try {
-    const { dropped, ...response } = await runAssistantTurn(parsed.data, ctx, createAssistantChat())
+    // Plus access and the turn limit are checked before the model is called.
+    const { dropped, ...response } = await runPlusAssistantTurn(userId, () =>
+      runAssistantTurn(parsed.data, loadAssistantContext(userId, parsed.data.locale), createAssistantChat()))
     // Counts only — transcripts and drafts are personal data and stay out of logs.
     console.info(`[assistant] ok ${Date.now() - started}ms actions=${response.draft.length} dropped=${dropped} question=${response.needsAnswer}`)
     return response
   }
   catch (err) {
+    if (err instanceof PlusAccessError) {
+      throw createError({ statusCode: err.statusCode, message: err.message, data: err.data })
+    }
     console.error(`[assistant] failed after ${Date.now() - started}ms:`, err instanceof Error ? err.message : err)
     // Provider quota exhausted (SDK already retried once): tell the client to wait, not that the feature is broken.
     if (err instanceof RateLimitError) throw createError({ statusCode: 429, message: 'assistant_busy' })
