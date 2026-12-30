@@ -525,6 +525,24 @@ describe('refusals', () => {
     expect(backupRows(u).filter(r => r.is_safety)).toEqual([])
   })
 
+  it('restores a backup taken before a column existed, using the column default', async () => {
+    const u = addUser()
+    seedAccount(u)
+    const backup = await createBackup(u)
+    const key = objectFor(backup.id)
+    const archive = JSON.parse(objects.get(key)!.toString('utf8'))
+    for (const task of archive.data.tasks) delete task.recurrence
+    for (const routine of archive.data.routines) delete routine.category
+    const bytes = Buffer.from(JSON.stringify(archive))
+    objects.set(key, bytes)
+    sqlite.prepare(`UPDATE backups SET size_bytes = ?, sha256 = ? WHERE id = ?`)
+      .run(bytes.length, createHash('sha256').update(bytes).digest('hex'), backup.id)
+
+    await restore(u, backup.id)
+    expect(sqlite.prepare(`SELECT recurrence FROM tasks WHERE user_id = ?`).pluck().all(u)).toEqual([null, null])
+    expect(sqlite.prepare(`SELECT category FROM routines WHERE user_id = ?`).pluck().all(u)).toEqual(['General'])
+  })
+
   it('rejects a backup row written with another format version', async () => {
     const u = addUser()
     const backup = await createBackup(u)

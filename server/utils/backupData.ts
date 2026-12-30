@@ -76,11 +76,13 @@ export function countAccountData(data: AccountData): AccountDataCounts {
 /** The stored archive: the export plus its owner, so a misfiled archive is refused. */
 export interface BackupArchive extends AccountExportResponse { userId: string }
 
-const columnSchema = ({ dataType, columnType, notNull }: (typeof collections)[number]['columns'][number][1]) => {
-  const value = dataType === 'boolean' ? z.boolean()
+// A column added after the backup was taken gets its default, so retained backups stay restorable.
+const columnSchema = ({ dataType, columnType, notNull, hasDefault, default: fallback }: (typeof collections)[number]['columns'][number][1]) => {
+  const value: z.ZodType = dataType === 'boolean' ? z.boolean()
     : dataType === 'number' ? (columnType === 'SQLiteInteger' ? z.int() : z.number())
       : z.string()
-  return notNull ? value : value.nullable()
+  if (!notNull) return value.nullable().default(null)
+  return hasDefault ? value.default(fallback as never) : value
 }
 
 const archiveSchema = z.object({
