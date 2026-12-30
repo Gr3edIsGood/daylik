@@ -19,7 +19,8 @@ let raw: Database.Database
 let ent: typeof Entitlements
 let handler: (event: { userId: string; body: unknown }) => Promise<unknown>
 
-const HOUR = 60 * 60 * 1000
+const MINUTE = 60 * 1000
+const HOUR = 60 * MINUTE
 const T0 = Date.parse('2027-01-10T09:00:00Z')
 
 const ctx: AssistantContext = { inboxId: 'inbox', projects: [], tasks: [], contacts: [], routines: [], categories: [], accounts: [] }
@@ -162,6 +163,25 @@ describe('assistant turn limit', () => {
     expect(ent.getPlusStatus(user)).toMatchObject({ remaining: 10, resetAt: new Date(T0 + 25 * HOUR).toISOString() })
     await handler({ userId: user, body })
     expect(model).toHaveBeenCalledTimes(21)
+  })
+
+  it('reports the reset time of the oldest used turn, not of a live reservation', async () => {
+    const user = addUser(T0)
+    // 19 turns a minute old and one live reservation: the slot is occupied now,
+    // but frees in 3 minutes — the 24-hour reset must not wait for that.
+    for (let i = 0; i < PLUS_LIMITS.assistantTurns - 1; i++) addUsage(user, 'used', T0 - MINUTE)
+    addUsage(user, 'reserved', T0 - 2 * MINUTE)
+    const expectedReset = new Date(T0 - MINUTE + PLUS_LIMITS.assistantWindowMs).toISOString()
+
+    const err = await rejection(user)
+    expect(err).toMatchObject({ statusCode: 429, message: 'plus_limit', data: { resetAt: expectedReset } })
+    expect(ent.getPlusStatus(user)).toMatchObject({ remaining: 0, resetAt: expectedReset })
+
+    // The reservation expires and the request goes through without waiting.
+    vi.setSystemTime(T0 - 2 * MINUTE + ent.RESERVATION_TTL_MS)
+    await handler({ userId: user, body })
+    expect(model).toHaveBeenCalledTimes(1)
+    expect(usageRows(user).filter(r => r.status === 'reserved')).toEqual([])
   })
 
   it('lets only one of several concurrent requests take the last slot', async () => {
