@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, lte, or } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
 import { db } from '../db/index'
 import { aiUsage, subscriptions, users } from '../db/schema'
 import {
@@ -120,16 +120,19 @@ export function getAccess(userId: string, now = Date.now()): Access {
 
 export interface UsageSnapshot {
   remaining: number
-  /**
-   * When the oldest used turn leaves the window. Live reservations reduce
-   * `remaining` but do not stretch this; when no turn is used it is null.
-   */
+  /** Earliest expiry of a used turn or live reservation, or null when none are counted. */
   resetAt: number | null
 }
 
 export function getUsage(userId: string, now = Date.now()): UsageSnapshot {
   // Occupied slots: used turns inside the window and reservations within the TTL.
-  const rows = db.select({ status: aiUsage.status, createdAt: aiUsage.createdAt })
+  const row = db.select({
+    count: sql<number>`count(*)`,
+    resetAt: sql<number | null>`min(${aiUsage.createdAt} + case
+      when ${aiUsage.status} = 'reserved' then ${RESERVATION_TTL_MS}
+      else ${PLUS_LIMITS.assistantWindowMs}
+    end)`,
+  })
     .from(aiUsage)
     .where(and(
       eq(aiUsage.userId, userId),
@@ -138,11 +141,10 @@ export function getUsage(userId: string, now = Date.now()): UsageSnapshot {
         and(eq(aiUsage.status, 'reserved'), gt(aiUsage.createdAt, now - RESERVATION_TTL_MS)),
       ),
     ))
-    .all()
-  const oldestUsed = rows.reduce((min, r) => r.status === 'used' ? Math.min(min, r.createdAt) : min, Infinity)
+    .get()
   return {
-    remaining: Math.max(0, PLUS_LIMITS.assistantTurns - rows.length),
-    resetAt: oldestUsed === Infinity ? null : oldestUsed + PLUS_LIMITS.assistantWindowMs,
+    remaining: Math.max(0, PLUS_LIMITS.assistantTurns - (row?.count ?? 0)),
+    resetAt: row?.resetAt ?? null,
   }
 }
 
@@ -183,9 +185,8 @@ export async function runPlusAssistantTurn<T>(userId: string, run: () => Promise
 
     const usage = getUsage(userId, now)
     if (usage.remaining <= 0) {
-      // With no used turns the limit can still be full of live reservations; then there is no reset time.
-      const data = usage.resetAt === null ? undefined : { resetAt: new Date(usage.resetAt).toISOString() }
-      throw new PlusAccessError(429, 'plus_limit', data)
+      // A full limit has counted rows, so their minimum expiry is non-null.
+      throw new PlusAccessError(429, 'plus_limit', { resetAt: new Date(usage.resetAt!).toISOString() })
     }
     return tx.insert(aiUsage).values({ userId, status: 'reserved', createdAt: now })
       .returning({ id: aiUsage.id }).get().id

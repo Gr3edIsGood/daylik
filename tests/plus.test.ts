@@ -153,8 +153,10 @@ describe('assistant turn limit', () => {
     vi.setSystemTime(T0 + HOUR)
     for (let i = 0; i < 10; i++) await handler({ userId: user, body })
 
+    const resetAt = new Date(T0 + 24 * HOUR).toISOString()
     const err = await rejection(user)
-    expect(err).toMatchObject({ statusCode: 429, message: 'plus_limit', data: { resetAt: new Date(T0 + 24 * HOUR).toISOString() } })
+    expect(err).toMatchObject({ statusCode: 429, message: 'plus_limit', data: { resetAt } })
+    expect(ent.getPlusStatus(user)).toMatchObject({ remaining: 0, resetAt })
     expect(model).toHaveBeenCalledTimes(20)
 
     vi.setSystemTime(T0 + 24 * HOUR - 1)
@@ -165,23 +167,49 @@ describe('assistant turn limit', () => {
     expect(model).toHaveBeenCalledTimes(21)
   })
 
-  it('reports the reset time of the oldest used turn, not of a live reservation', async () => {
+  it('reports the reservation expiry when it frees a slot before any used turn', async () => {
     const user = addUser(T0)
-    // 19 turns a minute old and one live reservation: the slot is occupied now,
-    // but frees in 3 minutes — the 24-hour reset must not wait for that.
-    for (let i = 0; i < PLUS_LIMITS.assistantTurns - 1; i++) addUsage(user, 'used', T0 - MINUTE)
+    addUsage(user, 'used', T0 - MINUTE, PLUS_LIMITS.assistantTurns - 1)
     addUsage(user, 'reserved', T0 - 2 * MINUTE)
-    const expectedReset = new Date(T0 - MINUTE + PLUS_LIMITS.assistantWindowMs).toISOString()
+    const expiresAt = T0 + 3 * MINUTE
+    const resetAt = new Date(expiresAt).toISOString()
+    const limitError = { statusCode: 429, message: 'plus_limit', data: { resetAt } }
 
-    const err = await rejection(user)
-    expect(err).toMatchObject({ statusCode: 429, message: 'plus_limit', data: { resetAt: expectedReset } })
-    expect(ent.getPlusStatus(user)).toMatchObject({ remaining: 0, resetAt: expectedReset })
+    expect(await rejection(user)).toMatchObject(limitError)
+    expect(ent.getPlusStatus(user)).toMatchObject({ remaining: 0, resetAt })
 
-    // The reservation expires and the request goes through without waiting.
-    vi.setSystemTime(T0 - 2 * MINUTE + ent.RESERVATION_TTL_MS)
+    vi.setSystemTime(expiresAt - 1)
+    expect(await rejection(user)).toMatchObject(limitError)
+    expect(model).not.toHaveBeenCalled()
+
+    vi.setSystemTime(expiresAt)
+    expect(ent.getPlusStatus(user)).toMatchObject({
+      remaining: 1,
+      resetAt: new Date(T0 - MINUTE + 24 * HOUR).toISOString(),
+    })
     await handler({ userId: user, body })
     expect(model).toHaveBeenCalledTimes(1)
     expect(usageRows(user).filter(r => r.status === 'reserved')).toEqual([])
+  })
+
+  it('reports the oldest live reservation expiry when all slots are reserved', async () => {
+    const user = addUser(T0)
+    addUsage(user, 'reserved', T0, PLUS_LIMITS.assistantTurns - 1)
+    addUsage(user, 'reserved', T0 - MINUTE)
+    const expiresAt = T0 - MINUTE + ent.RESERVATION_TTL_MS
+    const resetAt = new Date(expiresAt).toISOString()
+
+    expect(await rejection(user)).toMatchObject({ statusCode: 429, message: 'plus_limit', data: { resetAt } })
+    expect(ent.getPlusStatus(user)).toMatchObject({ remaining: 0, resetAt })
+    expect(model).not.toHaveBeenCalled()
+
+    vi.setSystemTime(expiresAt)
+    expect(ent.getPlusStatus(user)).toMatchObject({
+      remaining: 1,
+      resetAt: new Date(T0 + ent.RESERVATION_TTL_MS).toISOString(),
+    })
+    await handler({ userId: user, body })
+    expect(model).toHaveBeenCalledTimes(1)
   })
 
   it('lets only one of several concurrent requests take the last slot', async () => {
