@@ -524,6 +524,38 @@ describe('assistant with Nuxt session already loaded', () => {
     }
   })
 
+  it('does not reuse a pending key when a new turn puts a different task under the same id', async () => {
+    const chat = await boot()
+    const endpoint = await taskEndpoint()
+    try {
+      sendTurn.mockResolvedValueOnce(reply({ ...paint, title: 'A' }, { ...paint, id: 't2', title: 'B' }))
+      await chat.send('Two tasks')
+      const written = Promise.withResolvers<void>()
+      const response = Promise.withResolvers<void>()
+      counters.addTask.mockImplementation(async (body) => { await endpoint.post(body) })
+      counters.addTask.mockImplementationOnce(async (body) => { await endpoint.post(body) })
+      counters.addTask.mockImplementationOnce(async (body) => {
+        await endpoint.post(body)
+        written.resolve()
+        await response.promise
+      })
+      const applying = chat.apply()
+      await written.promise
+      const restored = await boot()
+      response.reject(new Error('page unloaded after SQLite commit'))
+      await applying
+
+      // Instead of applying again, the user asks for something else; the reply reuses id t2.
+      sendTurn.mockResolvedValueOnce(reply({ ...paint, id: 't2', title: 'C' }))
+      expect(await restored.send('Replace it with C')).toBe(true)
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.titles()).toEqual(['A', 'B', 'C'])
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
   it('recovers only the unacknowledged action when refreshing between writes', async () => {
     // Let the account watcher run even in the old implementation; isolate the apply defect.
     auth.value = {}
