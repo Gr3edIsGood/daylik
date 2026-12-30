@@ -228,7 +228,8 @@ function hydrate(id: string) {
 }
 
 function snapshot(): Snapshot {
-  return { messages: [...messages.value], draft: structuredClone(toRaw(draft.value)), selected: [...selected.value] }
+  // Edited or filtered cards keep Vue proxies inside (e.g. notifyMins), which structuredClone rejects.
+  return { messages: [...messages.value], draft: JSON.parse(JSON.stringify(draft.value)) as DraftAction[], selected: [...selected.value] }
 }
 
 function restore(s: Snapshot) {
