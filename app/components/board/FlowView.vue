@@ -111,6 +111,7 @@ function advanceTask(task: Task, status: TaskStatus) {
 
 <template>
   <div>
+    <TransitionGroup name="list" tag="div">
     <template v-for="row in rows" :key="rowKey(row)">
       <h2 v-if="row.k === 'now-head'" class="section-title">{{ t('board.flow.now') }}</h2>
 
@@ -178,6 +179,7 @@ function advanceTask(task: Task, status: TaskStatus) {
         </button>
       </div>
     </template>
+    </TransitionGroup>
 
     <BoardMoveSheet
       :can-edit="props.canEdit"
