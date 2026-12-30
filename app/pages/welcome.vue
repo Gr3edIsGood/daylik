@@ -93,7 +93,7 @@ const plusItems = computed(() => [
           </p>
           <div class="rise mt-8">
             <UiButton as-child class="h-12 px-6">
-              <NuxtLink to="/auth">{{ t('landing.cta_try') }}</NuxtLink>
+              <NuxtLink to="/auth?mode=register">{{ t('landing.cta_try') }}</NuxtLink>
             </UiButton>
             <p class="mt-5 text-xs text-muted-foreground">{{ t('landing.hero_note') }}</p>
           </div>

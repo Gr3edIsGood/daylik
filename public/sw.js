@@ -2,7 +2,7 @@
 // The precache injection point below is replaced at build time with the precache list
 
 const PRECACHE = __WB_MANIFEST || []
-const CACHE = 'daylik-v4'
+const CACHE = 'daylik-v5'
 // The speech model (~35 MB) has its own versioned cache, managed by the app
 // (app/lib/asr/assets.ts): an app release must not make users download it again.
 const ASR_CACHE_PREFIX = 'daylik-asr-'

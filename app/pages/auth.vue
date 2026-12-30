@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { Eye, EyeOff, Loader2, Fingerprint } from '@lucide/vue'
+import { pathAfterAuth } from '~/lib/signup'
 
 definePageMeta({ layout: false })
 
 const { t, locale, setLocale } = useI18n()
 const { loggedIn, fetch: refreshSession } = useUserSession()
+const route = useRoute()
+const nextPath = pathAfterAuth(route.query.next)
+const signupSource = useSignupSource()
 
 const {
   isSupported:     passkeySupported,
@@ -17,8 +21,8 @@ const passkeyLoading = ref(false)
 const { data: status } = await useFetch('/api/auth/password-status')
 const hasUsers = computed(() => (status.value?.userCount ?? 0) > 0)
 
-// Default to register if no users yet, otherwise login
-const mode = ref<'login' | 'register'>(hasUsers.value ? 'login' : 'register')
+// Newcomers arrive from the landing or an invite with ?mode=register
+const mode = ref<'login' | 'register'>(hasUsers.value && route.query.mode !== 'register' ? 'login' : 'register')
 
 const username    = ref('')
 const displayName = ref('')
@@ -55,10 +59,12 @@ async function submit() {
         username:    username.value.trim(),
         password:    password.value,
         displayName: displayName.value.trim() || undefined,
+        signupSource: mode.value === 'register' ? signupSource.value ?? 'direct' : undefined,
       },
     })
+    if (mode.value === 'register') signupSource.value = null
     await refreshSession()   // ← sync client session state before navigating
-    await navigateTo('/')
+    await navigateTo(nextPath)
   }
   catch (e: any) {
     error.value = e?.data?.message ?? t('auth.error_generic')
@@ -76,7 +82,7 @@ async function signInWithPasskey() {
     const ok = await passkeySignIn()
     if (ok) {
       await refreshSession()   // ← sync client session state before navigating
-      await navigateTo('/')
+      await navigateTo(nextPath)
       return
     }
     // A false result with no message means the user dismissed the OS sheet.
@@ -90,7 +96,7 @@ async function signInWithPasskey() {
   }
 }
 
-if (loggedIn.value) await navigateTo('/')
+if (loggedIn.value) await navigateTo(nextPath)
 </script>
 
 <template>

@@ -7,6 +7,7 @@ export const users = sqliteTable('users', {
   username:     text('username').notNull().unique(),
   displayName:  text('display_name'),
   passwordHash: text('password_hash').notNull(),
+  signupSource: text('signup_source'),   // channel that brought the user; null for accounts older than the column
   createdAt:    text('created_at').notNull(),
 })
 

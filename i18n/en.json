@@ -1,7 +1,7 @@
 {
   "seo": {
-    "title": "Daylik — personal productivity",
-    "description": "Daily routines with streaks, tasks and projects, a people CRM, a reading library and voice capture. Installable, works offline."
+    "title": "Daylik — a calm planner for every day",
+    "description": "Tasks, habits and projects in one list for the day. Say what is on your mind in plain words and Daylik sorts it out. Free, in your browser."
   },
   "board": {
     "view": { "flow": "Flow", "path": "Trail", "board": "Board" },
@@ -514,7 +514,7 @@
       "edit": "You can add tasks and edit your own"
     },
     "accept": "Accept Invitation",
-    "sign_in": "Sign in to accept",
+    "sign_in": "Create an account or sign in",
     "login_required": "You need an account to accept this invite",
     "success": "Joined! Redirecting…",
     "invalid_title": "Invite not found",

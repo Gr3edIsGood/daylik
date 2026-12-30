@@ -18,7 +18,7 @@ const done      = ref(false)
 
 async function accept() {
   if (!loggedIn.value) {
-    navigateTo(`/auth?next=/join/${token.value}`)
+    navigateTo({ path: '/auth', query: { mode: 'register', next: `/join/${token.value}` } })
     return
   }
   accepting.value = true
