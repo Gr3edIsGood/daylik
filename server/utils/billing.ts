@@ -380,12 +380,18 @@ function applyFirstPayment(tx: Tx, object: LavaObject, at: number, succeeded: bo
   return ownerless ? object.id : undefined
 }
 
-/** Renewal result: sent once per renewal, after a success or after the last failed attempt. */
-function applyRenewal(tx: Tx, object: LavaObject, at: number, succeeded: boolean) {
+/**
+ * Renewal result: sent once per renewal, after a success or after the last
+ * failed attempt. Returns the provider id of a newly paid renewal of a
+ * subscription bought outside Daylik.
+ */
+function applyRenewal(tx: Tx, object: LavaObject, at: number, succeeded: boolean): string | undefined {
   const subscriptionId = object.subscriptionId
   if (!subscriptionId) return
   const owner = tx.select({ userId: subscriptions.userId }).from(subscriptions)
     .where(eq(subscriptions.id, subscriptionId)).get()?.userId ?? null
+  const previous = tx.select({ status: payments.status }).from(payments)
+    .where(eq(payments.providerPaymentId, object.id)).get()?.status
   const payment = recordPayment(tx, {
     providerPaymentId: object.id,
     kind: 'recurring',
@@ -409,6 +415,18 @@ function applyRenewal(tx: Tx, object: LavaObject, at: number, succeeded: boolean
     at,
   })
   if (payment.status === 'refunded' || payment.status === 'chargeback') revokeLatePayment(tx, subscriptionId, payment, at)
+  if (payment.userId || previous === 'succeeded' || payment.status !== 'succeeded') return
+  // Only once the first payment is known to be ownerless: a Daylik checkout's
+  // renewal may arrive before its first payment and must not look ownerless.
+  const externalFirst = tx.select({ id: payments.id }).from(payments).where(and(
+    eq(payments.providerSubscriptionId, subscriptionId),
+    eq(payments.kind, 'external'),
+    eq(payments.status, 'succeeded'),
+    isNull(payments.userId),
+  )).get()
+  if (!externalFirst) return
+  console.warn(`[billing] renewal ${object.id} has no Daylik owner; stored without access`)
+  return object.id
 }
 
 /**
@@ -477,7 +495,7 @@ function applyEvent(tx: Tx, type: string, object: LavaObject, at: number): strin
   switch (type) {
     case 'payment.success': return applyFirstPayment(tx, object, at, true)
     case 'payment.failed': return applyFirstPayment(tx, object, at, false)
-    case 'subscription.recurring.payment.success': applyRenewal(tx, object, at, true); return
+    case 'subscription.recurring.payment.success': return applyRenewal(tx, object, at, true)
     case 'subscription.recurring.payment.failed': applyRenewal(tx, object, at, false); return
     case 'subscription.cancelled':
     case 'subscription.expired':

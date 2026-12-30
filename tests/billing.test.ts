@@ -588,6 +588,7 @@ describe('webhook events', () => {
       ['cancellation', 'payment', 'revocation'],
       ['revocation', 'cancellation', 'payment'],
       ['cancellation', 'revocation', 'payment'],
+      ['revocation', 'payment', 'cancellation'],
     ] as const
 
     async function scenario(kind: 'refund' | 'chargeback' | 'partial refund', order: readonly string[]) {
@@ -709,6 +710,15 @@ describe('payment without a Daylik owner', () => {
     expect(paymentByProvider(object.id)).toMatchObject({ status: 'succeeded', user_id: null })
     expect(subscription(object.subscriptionId)).toMatchObject({ user_id: null })
     expect(ent.getAccess(OWNER).allowed).toBe(false)
+
+    // Every monthly renewal of that subscription is another payment without an owner: one message each.
+    const renewal = await fake.renew(object.subscriptionId, { deliver: false })
+    await deliver([...renewal, ...renewal])
+    await flush()
+    expect(sentTo(ENDPOINT)).toHaveLength(2)
+    expect(JSON.parse(sentTo(ENDPOINT)[1]!.payload).body).toContain(renewal[0]!.data.object.id)
+    expect(JSON.stringify(sentTo(ENDPOINT)[1])).not.toContain('private.buyer')
+    expect(ent.getAccess(OWNER).allowed).toBe(false)
   })
 
   it('answers the webhook and keeps the payment when the push fails', async () => {
@@ -737,8 +747,10 @@ describe('payment without a Daylik owner', () => {
     expect(warn).toHaveBeenCalledWith(`[billing] payment ${event!.data.object.id} has no Daylik owner; stored without access`)
   })
 
-  it('sends nothing for a payment made through Daylik', async () => {
-    await paidUser()
+  it('sends nothing for a payment made through Daylik or its renewals, even one delivered before the first payment', async () => {
+    const { subscriptionId, events: paid } = await paidUser(false)
+    await deliver([...await fake.renew(subscriptionId, { deliver: false }), ...paid])
+    await fake.renew(subscriptionId)
     await flush()
     expect(push.sent).toHaveLength(0)
   })
