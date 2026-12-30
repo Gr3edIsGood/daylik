@@ -82,9 +82,9 @@ const undoStack = shallowRef<Snapshot[]>([])
 /** Draft actions already written to the stores in this conversation. */
 const applied   = ref(new Set<string>())
 /**
- * A task create that may already have landed: its idempotency key and, once posted, the body
- * it was first sent with. Keyed by draft id in a Map — ids come from the model, and a plain
- * object would find inherited names such as `constructor` or `__proto__`.
+ * A task create that may already have landed: its idempotency key and, once posted, the card
+ * as first sent. Keyed by draft id in a Map — ids come from the model, and a plain object
+ * would find inherited names such as `constructor` or `__proto__`.
  */
 interface PendingWrite { key: string; sent?: string }
 const writeKeys = ref(new Map<string, PendingWrite>())
@@ -515,13 +515,18 @@ export function useAssistant() {
           notifyTimes: action.notifyMins,
         } satisfies Parameters<typeof tasksStore.add>[0]
         const pending = writeKeys.value.get(action.id)
-        const sent = JSON.stringify(body)
+        // The card, with a project created in this run under its real id (as the draft keeps it
+        // afterwards). Not the resolved body: before the projects list loads, an existing project
+        // resolves to Inbox, and a mismatch would move an unedited task.
+        // Sorted keys: a draft restored after reload comes back in schema order.
+        const card = { ...action, projectId: (action.projectId && createdProjects.get(action.projectId)) || action.projectId }
+        const sent = JSON.stringify(card, Object.keys(card).sort())
         if (pending && pending.sent === undefined) {
           writeKeys.value = new Map(writeKeys.value).set(action.id, { ...pending, sent })
           persist()
         }
         const task = await tasksStore.add(body, { idempotencyKey: pending?.key })
-        // Edited after a send whose reply was lost: the keyed retry returns the task as first
+        // Edited after a send whose reply was lost: the keyed retry returned the task as first
         // sent, so bring it to the card. An unedited retry leaves it alone, keeping later changes.
         if (pending?.sent !== undefined && pending.sent !== sent) {
           await tasksStore.update(task.id, {
