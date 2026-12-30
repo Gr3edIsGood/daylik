@@ -364,6 +364,18 @@ describe('assistant with Nuxt session already loaded', () => {
     return view.run(() => useAssistant())!
   }
 
+  it('sends again after the user edits or removes draft cards', async () => {
+    sendTurn.mockResolvedValue(reply(paint, project))
+    const chat = await boot()
+    await chat.send('Paint the office')
+    chat.update(paint.id, { title: 'Buy white paint' })
+    expect(await chat.send('Add a brush')).toBe(true)
+    chat.remove(project.id)
+    expect(await chat.send('And a roller')).toBe(true)
+    expect(sendTurn).toHaveBeenCalledTimes(3)
+    expect(sendTurn.mock.calls[1]?.[1].body.draft[0].title).toBe('Buy white paint')
+  })
+
   it('follows the next account after the first chat surface unmounts on sign-out', async () => {
     sendTurn.mockResolvedValue(reply(paint))
     const chat = await boot()
