@@ -1,0 +1,284 @@
+import type { DraftAction, TurnResponse } from '../shared/assistant'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * Minimal reactive primitives covering exactly what the composable uses.
+ * The conversation is a module-level singleton that evaluates `ref`/`computed`/
+ * `watch` at import time — before the stubs below are installed — so the module
+ * has to be imported dynamically inside each suite (a deliberate exception to
+ * the static-import rule: Nuxt auto-imports don't exist under vitest, and
+ * `vue` itself is not resolvable from this repo's root).
+ *
+ * The stubs mirror Vue's timing: writes never notify inline; watchers run when
+ * the test calls `flushWatchers()` (the scheduler's job in the real app) and
+ * read the live state at that moment.
+ */
+type RefLike<T> = { value: T }
+let watchers: Array<() => void> = []
+
+function refStub<T>(initial: T): RefLike<T> {
+  let cell = initial
+  return {
+    get value() { return cell },
+    set value(next: T) { cell = next },
+  }
+}
+function computedStub<T>(getter: () => T): RefLike<T> {
+  return { get value() { return getter() } }
+}
+const readonlyStub = <T,>(value: T): T => value
+const shallowRefStub = refStub
+const toRawStub = <T,>(value: T): T => value
+function watchStub(_source: unknown, callback: () => void): void { watchers.push(callback) }
+
+// The composable binds these at module scope, so they must exist before the
+// dynamic import in fresh() runs.
+vi.stubGlobal('ref', refStub)
+vi.stubGlobal('computed', computedStub)
+vi.stubGlobal('readonly', readonlyStub)
+vi.stubGlobal('shallowRef', shallowRefStub)
+vi.stubGlobal('toRaw', toRawStub)
+vi.stubGlobal('watch', watchStub)
+
+/** Drains queued persistence/account watchers, as the Vue scheduler would. */
+function flushWatchers() {
+  for (const fn of [...watchers]) fn()
+}
+
+/** Lets a resolved fetch's continuation (and its cleanup) finish. */
+async function settle() {
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+const counters = vi.hoisted(() => ({ project: 0, task: 0, failTask: false }))
+
+vi.mock('../app/stores/projects', () => ({
+  useProjectsStore: () => ({
+    add: async () => ({ id: `project-${++counters.project}` }),
+    items: [],
+    inboxId: 'inbox',
+  }),
+}))
+vi.mock('../app/stores/tasks', () => ({
+  useTasksStore: () => ({
+    add: async () => {
+      if (counters.failTask) throw new Error('offline')
+      counters.task++
+    },
+  }),
+}))
+vi.mock('../app/stores/routines', () => ({ useRoutinesStore: () => ({}) }))
+vi.mock('../app/stores/contacts', () => ({ useContactsStore: () => ({}) }))
+vi.mock('../app/stores/library', () => ({ useLibraryStore: () => ({}) }))
+vi.mock('../app/stores/finance', () => ({ useFinanceStore: () => ({ hydrate: async () => {} }) }))
+
+const sendTurn = vi.fn()
+const session = refStub<{ user?: { id?: string } }>({})
+const store = new Map<string, string>()
+const keyFor = (uid: string) => `daylik:assistant:v1:${uid}`
+
+const paint: DraftAction = {
+  id: 't1', type: 'create_task', title: 'Buy paint', projectId: null,
+  dueDate: null, dueTime: null, notifyMins: [], priority: 'medium', description: null,
+}
+const project: DraftAction = { id: 'p1', type: 'create_project', name: 'Office', description: null }
+const reply = (...draft: DraftAction[]): TurnResponse => ({ reply: 'Here is the draft.', needsAnswer: false, draft })
+
+async function fresh() {
+  const mod = await import('../app/composables/useAssistant')
+  mod.__assistantTest({
+    session,
+    storage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v) },
+      removeItem: (k: string) => { store.delete(k) },
+    },
+    reset: true,
+  })
+  return mod
+}
+
+beforeEach(() => {
+  counters.project = 0
+  counters.task = 0
+  store.clear()
+  session.value = { user: { id: 'u1' } }
+  sendTurn.mockReset()
+  vi.stubGlobal('useUserSession', () => ({ session }))
+  vi.stubGlobal('useI18n', () => ({ locale: refStub('en') }))
+  vi.stubGlobal('$fetch', sendTurn)
+})
+
+describe('assistant conversation persistence', () => {
+  it('keeps the conversation across surfaces, reloads and restores the draft and selection', async () => {
+    sendTurn.mockResolvedValue(reply(paint, project))
+    const { useAssistant, __assistantTest } = await fresh()
+
+    const first = useAssistant()
+    await first.send('Buy paper and paint')
+    expect(first.messages.value.map(m => m.content)).toEqual(['Buy paper and paint', 'Here is the draft.'])
+    first.toggle('p1') // untick the project; the task stays ticked
+    first.composer.value = 'remind me to buy brushes'
+    flushWatchers()
+
+    __assistantTest({ reset: true }) // emulate a reload: memory gone, storage stays
+
+    const reopened = useAssistant()
+    expect(reopened.messages.value.map(m => m.content)).toEqual(['Buy paper and paint', 'Here is the draft.'])
+    expect(reopened.draft.value.map(a => a.id)).toEqual(['t1', 'p1'])
+    expect([...reopened.selected.value]).toEqual(['t1'])
+    expect(reopened.composer.value).toBe('remind me to buy brushes')
+
+    // Restored keys must not collide with freshly generated ones.
+    await reopened.send('Check the price')
+    const ids = reopened.messages.value.map(m => m.id)
+    expect(ids).toHaveLength(4)
+    expect(new Set(ids).size).toBe(4)
+
+    reopened.reset()
+    expect(store.has(keyFor('u1'))).toBe(false)
+    const blank = useAssistant()
+    expect(blank.draft.value).toEqual([])
+    expect(blank.messages.value).toEqual([])
+  })
+
+  it('drops corrupt or foreign records instead of breaking the chat', async () => {
+    sendTurn.mockResolvedValue(reply(paint))
+    const { useAssistant, __assistantTest } = await fresh()
+
+    store.set(keyFor('u1'), '{broken')
+    useAssistant()
+    expect(store.has(keyFor('u1'))).toBe(false)
+    expect(useAssistant().draft.value).toEqual([])
+
+    store.set(keyFor('u1'), JSON.stringify({ v: 99, uid: 'u1', messages: [] }))
+    __assistantTest({ reset: true }) // emulate a reload so hydration runs again
+    useAssistant()
+    expect(store.has(keyFor('u1'))).toBe(false)
+    expect(useAssistant().messages.value).toEqual([])
+
+    store.set(keyFor('u1'), JSON.stringify({ v: 1, uid: 'someone-else', messages: [] }))
+    __assistantTest({ reset: true })
+    useAssistant()
+    expect(store.has(keyFor('u1'))).toBe(false)
+
+    const chat = useAssistant()
+    expect(await chat.send('Buy paint')).toBe(true)
+    expect(chat.draft.value).toEqual([paint])
+  })
+
+  it('restores an interrupted turn as editable text without resending it', async () => {
+    const { promise, resolve } = Promise.withResolvers<TurnResponse>()
+    sendTurn.mockReturnValueOnce(promise)
+    const { useAssistant, __assistantTest } = await fresh()
+
+    const first = useAssistant()
+    void first.send('Buy paper')
+    flushWatchers() // the in-flight turn is persisted with its text staged
+
+    __assistantTest({ reset: true }) // emulate a reload mid-turn
+
+    const reopened = useAssistant()
+    expect(reopened.composer.value).toBe('Buy paper')
+    expect(reopened.messages.value).toEqual([])
+    expect(reopened.error.value).toBe('voice.error_interrupted')
+
+    resolve(reply(paint))
+    await settle()
+    expect(sendTurn).toHaveBeenCalledTimes(1) // never resent automatically
+    expect(reopened.messages.value).toEqual([])
+  })
+
+  it('rolls the history and draft back when the turn fails', async () => {
+    sendTurn.mockRejectedValue(new Error('offline'))
+    const { useAssistant } = await fresh()
+
+    const chat = useAssistant()
+    expect(await chat.send('Buy paint')).toBe(false)
+    expect(chat.error.value).toBe('voice.error_assistant')
+    expect(chat.messages.value).toEqual([])
+    expect(chat.draft.value).toEqual([])
+  })
+
+  it('keeps a send alive after the sheet unmounts and lands it exactly once', async () => {
+    const { promise, resolve } = Promise.withResolvers<TurnResponse>()
+    sendTurn.mockReturnValueOnce(promise)
+    const { useAssistant, __assistantTest } = await fresh()
+
+    const sheet = useAssistant()
+    void sheet.send('Buy paper')
+
+    // The sheet closed (VoiceCapture unmounted) — the turn must not abort.
+    resolve(reply(paint))
+    await settle()
+    flushWatchers()
+
+    expect(sheet.messages.value.map(m => m.content)).toEqual(['Buy paper', 'Here is the draft.'])
+    expect(sendTurn).toHaveBeenCalledTimes(1)
+
+    __assistantTest({ reset: true })
+    const reopened = useAssistant()
+    expect(reopened.messages.value.map(m => m.content)).toEqual(['Buy paper', 'Here is the draft.'])
+  })
+
+  it('erases the signed-out account and drops its reply after another user signs in', async () => {
+    const { promise, resolve } = Promise.withResolvers<TurnResponse>()
+    sendTurn.mockReturnValueOnce(promise).mockResolvedValueOnce(reply(project))
+    const { useAssistant } = await fresh()
+
+    const chat = useAssistant()
+    const pending = chat.send('Alice private draft')
+
+    session.value = {}
+    flushWatchers()
+    expect(store.has(keyFor('u1'))).toBe(false)
+
+    session.value = { user: { id: 'bob' } }
+    flushWatchers()
+    await chat.send('Bob routine')
+
+    resolve(reply(paint))
+    await pending
+    await settle()
+    flushWatchers()
+
+    expect(chat.messages.value.map(m => m.content)).toEqual(['Bob routine', 'Here is the draft.'])
+    expect(chat.draft.value).toEqual([project])
+    expect(store.has(keyFor('u1'))).toBe(false)
+  })
+
+  it('applies partially, persists progress, and never writes the same action twice', async () => {
+    sendTurn.mockResolvedValue(reply(project, { ...paint, projectId: 'p1' }))
+    const { useAssistant, __assistantTest } = await fresh()
+
+    const chat = useAssistant()
+    await chat.send('Plan the office')
+    flushWatchers()
+
+    counters.failTask = true
+    expect(await chat.apply()).toBe(false) // project saved, task failed
+    flushWatchers()
+    expect(counters.project).toBe(1)
+    expect(counters.task).toBe(0)
+    expect(chat.draft.value.map(a => a.id)).toEqual(['t1'])
+
+    __assistantTest({ reset: true })
+    const reopened = useAssistant()
+    expect(reopened.draft.value.map(a => a.id)).toEqual([paint.id])
+
+    counters.failTask = false
+    expect(await reopened.apply()).toBe(true) // the task retry goes through
+    flushWatchers()
+    expect(counters.project).toBe(1)
+    expect(counters.task).toBe(1)
+
+    __assistantTest({ reset: true })
+    const after = useAssistant()
+    expect(await after.apply()).toBe(false) // nothing left to apply
+    expect(counters.project).toBe(1)
+    expect(counters.task).toBe(1)
+    expect(after.draft.value).toEqual([])
+  })
+})

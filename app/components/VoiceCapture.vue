@@ -20,6 +20,7 @@ import {
  * scrolls and the apply bar + composer stay pinned at the bottom.
  */
 
+const props = withDefaults(defineProps<{ autofocus?: boolean }>(), { autofocus: true })
 const emit = defineEmits<{ done: []; cancel: [] }>()
 
 const { t, locale } = useI18n()
@@ -28,7 +29,8 @@ const { phase, messages, draft, selected, error, needsAnswer, missingAccount, ca
 const speech = useSpeech()
 const { recording, recognizing: transcribing, seconds } = speech
 
-const composer = ref('')
+// The draft survives collapse and reload, so the text lives in the shared store.
+const composer = assistant.composer
 const composerRef = ref<{ $el: HTMLTextAreaElement } | null>(null)
 const scroller = ref<HTMLElement | null>(null)
 
@@ -54,6 +56,8 @@ const RETRYABLE_ERRORS = new Set(['voice.error_assistant', 'voice.error_busy'])
 const errorText = computed(() => {
   if (speechError.value) return t(`voice.speech_error.${speechError.value}`)
   if (error.value && RETRYABLE_ERRORS.has(error.value)) return t(error.value)
+  // An interrupted turn keeps its text in the composer — shown, never retried automatically.
+  if (error.value === 'voice.error_interrupted') return t('voice.error_interrupted')
   return null
 })
 
@@ -147,6 +151,7 @@ async function startRecording() {
   speechError.value = null
   error.value = null
   listening.value = true
+  assistant.setListening(true) // the mic owns the composer; no outside click may dismiss meanwhile
   let transcript: string
   try {
     transcript = await speech.record()
@@ -158,6 +163,7 @@ async function startRecording() {
   }
   finally {
     listening.value = false
+    assistant.setListening(false)
   }
   restoreToComposer(transcript)
 }
@@ -168,6 +174,7 @@ onMounted(() => {
   const intent = takeVoiceIntent()
   if (intent?.text) submit(intent.text)
   else if (intent?.listen && speech.isSupported) startRecording()
+  else if (props.autofocus) focusComposer()
 })
 
 // ── Spoken replies ───────────────────────────────────────────────────────────
@@ -249,18 +256,27 @@ function clearAll() {
 function onEscape() {
   if (listening.value) speech.cancel()
   else if (phase.value === 'thinking') cancelTurn()
-  // Closing drops the conversation, so Escape only does it while there is nothing to lose.
-  else if (phase.value === 'idle' && !messages.value.length && !draft.value.length && !composer.value.trim()) emit('cancel')
+  // The conversation lives in the shared store, so collapsing is always safe.
+  else emit('cancel')
 }
+
+// Escape must work even when the focus left the panel (desktop page clicks).
+function onWindowKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') onEscape()
+}
+onMounted(() => window.addEventListener('keydown', onWindowKeydown))
 
 onBeforeUnmount(() => {
   stopSpeaking()
+  window.removeEventListener('keydown', onWindowKeydown)
+  listening.value = false
+  assistant.setListening(false)
   if (doneTimer) clearTimeout(doneTimer)
 })
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col" @keydown.esc="onEscape">
+  <div class="flex h-full min-h-0 flex-col">
     <!-- Done -->
     <div v-if="phase === 'done'" class="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-16" role="status">
       <span class="msg-in grid size-16 place-items-center rounded-full bg-primary/10 text-primary">
