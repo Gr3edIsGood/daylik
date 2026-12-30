@@ -103,9 +103,13 @@ function renewingSubscription(tx: Tx, userId: string, now: number) {
   )).orderBy(desc(subscriptions.periodEndsAt)).get()
 }
 
-function returnUrls(origin: string | null) {
-  // lava.top accepts only https return addresses of up to 512 characters.
-  if (!origin || !/^https:\/\/[^/?#]+$/.test(origin) || origin.length > 480) return null
+function returnUrls(origin: string | null, apiBase: string) {
+  if (!origin || origin.length > 480 || !/^https?:\/\/[^/?#]+$/.test(origin)) return null
+  // Production lava.top requires HTTPS; only the loopback fake accepts HTTP.
+  if (origin.startsWith('http://')) {
+    const host = URL.parse(apiBase)?.hostname
+    if (host !== '127.0.0.1' && host !== 'localhost') return null
+  }
   return {
     success: `${origin}/?plus=success`,
     failure: `${origin}/?plus=failure`,
@@ -159,12 +163,13 @@ export async function createCheckout(
 
   let invoice: { id: string; paymentUrl: string }
   try {
+    const { apiBase, offerId } = plusSettings().lava
     invoice = await createLavaInvoice({
       email,
-      offerId: plusSettings().lava.offerId!,
+      offerId: offerId!,
       currency,
       buyerLanguage: options.language === 'en' ? 'EN' : 'RU',
-      returnUrls: returnUrls(options.origin),
+      returnUrls: returnUrls(options.origin, apiBase),
     })
   }
   catch (err) {

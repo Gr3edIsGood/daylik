@@ -395,10 +395,12 @@ export async function startFakeLava({
     `<form method="post" action="${escape(action)}" style="display:inline">${extra}<button>${escape(label)}</button></form>`
 
   function paymentPage(intent) {
-    return `<!doctype html><meta charset="utf-8"><title>Fake lava.top payment</title>
-<body style="font-family:system-ui;max-width:480px;margin:40px auto">
+    return `<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fake lava.top payment</title>
+<body style="font-family:system-ui;max-width:480px;margin:40px auto;padding-inline:16px">
 <h1>Fake lava.top</h1><p>Daylik+ — ${escape(intent.amount.total)} ${escape(intent.amount.currency)} / month</p>
-<p>Buyer: ${escape(intent.buyer.email)}<br>Status: ${escape(intent.status)}</p>
+<p>Buyer: <span style="overflow-wrap:anywhere">${escape(intent.buyer.email)}</span><br>Status: ${escape(intent.status)}</p>
 ${intent.status === 'IN_PROGRESS'
     ? `${button(`/pay/${intent.id}`, 'Pay', '<input type="hidden" name="result" value="success">')}
 ${button(`/pay/${intent.id}`, 'Decline', '<input type="hidden" name="result" value="failure">')}

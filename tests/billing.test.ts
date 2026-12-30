@@ -171,6 +171,50 @@ describe('checkout', () => {
     })
   })
 
+  it.each(['127.0.0.1', 'localhost'])('returns to an HTTP origin with the fake at %s', async (host) => {
+    const base = new URL(fake.url)
+    base.hostname = host
+    process.env.LAVA_API_BASE = base.href
+    const response = await checkout(addUser(), undefined, { origin: appUrl })
+    expect(response.status).toBe(200)
+
+    const back = await fetch(response.json.paymentUrl as string, {
+      method: 'POST',
+      body: new URLSearchParams({ result: 'success' }),
+      redirect: 'manual',
+    })
+
+    expect(back.status).toBe(303)
+    expect(back.headers.get('location')).toBe(`${appUrl}/?plus=success&status=success`)
+  })
+
+  it.each(['https://gate.lava.top', 'http://localhost.example'])(
+    'only sends HTTPS return URLs to the non-loopback provider at %s',
+    async (base) => {
+      process.env.LAVA_API_BASE = base
+      const invoiceBodies: Record<string, unknown>[] = []
+      const realFetch = globalThis.fetch
+      vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        if (input !== `${base}/api/v3/invoice`) return realFetch(input, init)
+        invoiceBodies.push(JSON.parse(String(init?.body)))
+        return Promise.resolve(Response.json({ id: randomUUID(), paymentUrl: `${fake.url}/pay/test` }))
+      })
+
+      expect((await checkout(addUser(), undefined, { origin: appUrl })).status).toBe(200)
+      expect((await checkout(addUser(), undefined, { origin: 'https://daylik.example' })).status).toBe(200)
+
+      expect(invoiceBodies).toHaveLength(2)
+      for (const name of ['successful_return_url', 'failure_return_url', 'cancel_return_url']) {
+        expect(invoiceBodies[0]).not.toHaveProperty(name)
+      }
+      expect(invoiceBodies[1]).toMatchObject({
+        successful_return_url: 'https://daylik.example/?plus=success',
+        failure_return_url: 'https://daylik.example/?plus=failure',
+        cancel_return_url: 'https://daylik.example/?plus=cancel',
+      })
+    },
+  )
+
   it('does not create an invoice without lava.top keys, offer, seller details or support contact', async () => {
     const user = addUser()
     const before = invoiceCalls()
