@@ -8,7 +8,7 @@ const props = defineProps<{ state: PlusState }>()
 /** New backups need a started trial or a subscription; existing ones stay restorable. */
 const canCreate = computed(() => props.state === 'trial' || props.state === 'active' || props.state === 'cancelled')
 const emit = defineEmits<{ restored: [] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { formatDateTime } = useDate()
 const backups = ref<BackupInfo[]>([])
 const loading = ref(true)
