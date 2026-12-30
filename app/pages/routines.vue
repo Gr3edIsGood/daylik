@@ -31,15 +31,15 @@ const paused = computed(() => store.items.filter(r => !r.active))
       <UiButton @click="openNew">{{ t('routines.add') }}</UiButton>
     </EmptyState>
 
-    <ul v-if="active.length" class="rows">
+    <TransitionGroup v-if="active.length" name="list" tag="ul" class="rows">
       <RoutineRow v-for="r in active" :key="r.id" :routine="r" @edit="openEdit(r)" @toggle="store.toggleActive(r.id)" />
-    </ul>
+    </TransitionGroup>
 
     <section v-if="paused.length" class="pt-7">
       <h2 class="section-title pb-1">{{ t('routines.paused') }}</h2>
-      <ul class="rows">
+      <TransitionGroup name="list" tag="ul" class="rows">
         <RoutineRow v-for="r in paused" :key="r.id" :routine="r" @edit="openEdit(r)" @toggle="store.toggleActive(r.id)" />
-      </ul>
+      </TransitionGroup>
     </section>
 
     <ModalsRoutineModal :show="showModal" :routine="selected" @close="showModal = false" @saved="showModal = false" />

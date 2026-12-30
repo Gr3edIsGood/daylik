@@ -39,6 +39,8 @@ const accountId    = ref('')
 const toAccountId  = ref('')
 const date         = ref(localDateKey())
 const note         = ref('')
+/** Taken on open: the page clears `transaction` while the sheet is still leaving. */
+const editing      = ref(false)
 
 const accounts = computed(() => store.accounts.filter(a => !a.archived))
 
@@ -89,6 +91,7 @@ function minorToRaw(minor: number): string {
  */
 function reset() {
   const tx = props.transaction
+  editing.value = Boolean(tx)
   if (tx) {
     raw.value         = minorToRaw(tx.amountMinor)
     kind.value        = tx.kind
@@ -156,7 +159,6 @@ function submit() {
   })
 
   emit('update:open', false)
-  reset()
 }
 
 /** Sign carries the direction — amounts themselves are always stored positive. */
@@ -183,7 +185,7 @@ const PAD_KEY  = 'press-subtle grid h-12 place-items-center rounded-md bg-second
         : 'max-height:94dvh;box-shadow:var(--shadow-pop)'"
     >
       <UiSheetHeader class="flex-none px-5 pb-3 pt-5 text-left">
-        <UiSheetTitle class="text-base font-semibold">{{ transaction ? t('common.edit') : t('finance.add') }}</UiSheetTitle>
+        <UiSheetTitle class="text-base font-semibold">{{ editing ? t('common.edit') : t('finance.add') }}</UiSheetTitle>
       </UiSheetHeader>
 
       <!-- Amount — the focal point -->
@@ -293,7 +295,7 @@ const PAD_KEY  = 'press-subtle grid h-12 place-items-center rounded-md bg-second
         </div>
 
         <UiButton type="button" class="mt-3 h-11 w-full" :disabled="!canSubmit" @click="submit">
-          {{ transaction ? t('common.save') : t('finance.add') }}
+          {{ editing ? t('common.save') : t('finance.add') }}
         </UiButton>
       </div>
     </UiSheetContent>

@@ -171,7 +171,7 @@ function taskMeta(task: Task) {
         <template v-if="total">
           <p class="text-xs text-muted-foreground">{{ t('today.all_done_hint', { done: doneCount, total }) }}</p>
           <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--track)]" aria-hidden="true">
-            <div class="h-full rounded-full" :style="{ width: `${(doneCount / total) * 100}%`, background: project.color }" />
+            <div class="progress h-full rounded-full" :style="{ transform: `translateX(${(doneCount / total) * 100 - 100}%)`, background: project.color }" />
           </div>
         </template>
         <p v-if="project.isShared" class="mt-2 text-xs text-muted-foreground">
@@ -200,7 +200,7 @@ function taskMeta(task: Task) {
             <Plus :size="18" />
           </button>
         </div>
-        <div class="flex flex-col gap-2 overflow-y-auto p-2 pt-0">
+        <TransitionGroup name="list" tag="div" class="flex flex-col gap-2 overflow-y-auto p-2 pt-0">
           <!-- Not a <button>: Firefox does not start a drag from one. -->
           <div
             v-for="task in byStatus(st)"
@@ -219,7 +219,7 @@ function taskMeta(task: Task) {
             <span v-if="taskMeta(task)" class="mt-1 block text-xs" :class="isTaskOverdue(task) ? 'text-destructive' : 'text-muted-foreground'">{{ taskMeta(task) }}</span>
             <span v-if="task.labels.length" class="mt-1 block text-xs text-muted-foreground">{{ task.labels.slice(0, 3).map(l => `#${l}`).join(' ') }}</span>
           </div>
-        </div>
+        </TransitionGroup>
       </section>
     </div>
 
@@ -302,6 +302,7 @@ function taskMeta(task: Task) {
   margin: 0 auto 0 -5px;
   color: var(--muted-foreground);
 }
+.progress { transition: transform 300ms var(--ease-out); }
 .board { display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; padding-bottom: 12px; }
 .column {
   display: flex;
@@ -319,11 +320,15 @@ function taskMeta(task: Task) {
   border-radius: var(--radius-md);
   background: var(--background);
   cursor: pointer;
-  transition: border-color 150ms ease, opacity 150ms ease;
+  transition: border-color 150ms ease, opacity 150ms ease, transform 200ms var(--ease-out);
 }
 .card.dragged { opacity: 0.4; }
 @media (hover: hover) and (pointer: fine) {
   .back:hover { color: var(--foreground); }
   .card:hover { border-color: var(--control); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress { transition: none; }
+  .card { transition-property: border-color, opacity; }
 }
 </style>
