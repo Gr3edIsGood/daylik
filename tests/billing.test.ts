@@ -1,13 +1,15 @@
 import Database from 'better-sqlite3'
-import { createServer } from 'node:http'
-import { randomUUID } from 'node:crypto'
+import { createServer, request as httpRequest } from 'node:http'
+import https from 'node:https'
+import { createDecipheriv, createECDH, hkdfSync, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Server } from 'node:http'
+import type { IncomingMessage, Server } from 'node:http'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { generateVAPIDKeys } from 'web-push'
 import { PLUS_LIMITS } from '../shared/plus'
 import type { FakeLava } from '../scripts/fake-lava.mjs'
 import { signLavaWebhook, startFakeLava } from '../scripts/fake-lava.mjs'
@@ -19,17 +21,6 @@ import type * as Entitlements from '../server/utils/entitlements'
 // <cwd>/.data/daylik.db on import, and the API handlers import it, so every
 // server module is loaded below, after the chdir into the temporary directory;
 // static imports of them would open the wrong database.
-// Web push leaves the process through this module; the tests read what was sent.
-const push = vi.hoisted(() => ({ sent: [] as Array<{ endpoint: string; payload: string }>, fail: null as Error | null }))
-vi.mock('web-push', () => ({
-  default: {
-    setVapidDetails: () => {},
-    sendNotification: async (sub: { endpoint: string }, payload: string) => {
-      if (push.fail) throw push.fail
-      push.sent.push({ endpoint: sub.endpoint, payload })
-    },
-  },
-}))
 
 const originalCwd = process.cwd()
 const workDir = mkdtempSync(join(tmpdir(), 'daylik-billing-'))
@@ -669,20 +660,68 @@ describe('payment without a Daylik owner', () => {
   const ENDPOINT = `https://push.example/${randomUUID()}`
   let OWNER: string
 
-  beforeAll(() => {
+  // The real web-push library encrypts and sends; only its HTTPS request is
+  // routed to this local push service, which decrypts what a browser would get.
+  const device = createECDH('prime256v1')
+  device.generateKeys()
+  const authSecret = randomBytes(16)
+  const vapid = generateVAPIDKeys()
+  const push = { sent: [] as Array<{ endpoint: string; payload: string }>, failStatus: null as number | null }
+  let pushService: Server
+
+  /** RFC 8291 aes128gcm, as the browser decrypts a push message. */
+  function decrypt(body: Buffer): string {
+    const idLength = body[20]!
+    const salt = body.subarray(0, 16)
+    const serverKey = body.subarray(21, 21 + idLength)
+    const ciphertext = body.subarray(21 + idLength)
+    const info = Buffer.concat([Buffer.from('WebPush: info\0'), device.getPublicKey(), serverKey])
+    const ikm = Buffer.from(hkdfSync('sha256', device.computeSecret(serverKey), authSecret, info, 32))
+    const key = Buffer.from(hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16))
+    const nonce = Buffer.from(hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12))
+    const decipher = createDecipheriv('aes-128-gcm', key, nonce)
+    decipher.setAuthTag(ciphertext.subarray(-16))
+    const padded = Buffer.concat([decipher.update(ciphertext.subarray(0, -16)), decipher.final()])
+    // The last record ends with the 0x02 delimiter and zero padding.
+    return padded.subarray(0, padded.lastIndexOf(2)).toString('utf8')
+  }
+
+  beforeAll(async () => {
     // The service owner is a Daylik user like any other, with no Daylik+ of their own.
     OWNER = addUser()
-    raw.prepare(`INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, 'p256dh', 'auth', '2027-01-01T00:00:00Z')`)
-      .run(randomUUID(), OWNER, ENDPOINT)
+    raw.prepare(`INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?, '2027-01-01T00:00:00Z')`)
+      .run(randomUUID(), OWNER, ENDPOINT, device.getPublicKey('base64url'), authSecret.toString('base64url'))
+    pushService = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', () => {
+        if (push.failStatus) {
+          res.writeHead(push.failStatus).end()
+          return
+        }
+        push.sent.push({ endpoint: `https://push.example${req.url}`, payload: decrypt(Buffer.concat(chunks)) })
+        res.writeHead(201).end()
+      })
+    })
+    const listening = Promise.withResolvers<void>()
+    pushService.listen(0, '127.0.0.1', listening.resolve)
+    await listening.promise
+  })
+  afterAll(async () => {
+    const closed = Promise.withResolvers<void>()
+    pushService.close(() => closed.resolve())
+    await closed.promise
   })
   beforeEach(() => {
-    Object.assign(process.env, { PLUS_OWNER_USER_ID: OWNER, VAPID_PUBLIC_KEY: 'public', VAPID_PRIVATE_KEY: 'private' })
+    Object.assign(process.env, { PLUS_OWNER_USER_ID: OWNER, VAPID_PUBLIC_KEY: vapid.publicKey, VAPID_PRIVATE_KEY: vapid.privateKey })
     push.sent.length = 0
-    push.fail = null
+    push.failStatus = null
+    const { port } = pushService.address() as AddressInfo
+    vi.spyOn(https, 'request').mockImplementation(((options: https.RequestOptions, callback?: (res: IncomingMessage) => void) =>
+      httpRequest({ ...options, hostname: '127.0.0.1', port, agent: undefined }, callback)) as typeof https.request)
   })
   afterEach(() => {
     for (const name of ['PLUS_OWNER_USER_ID', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY']) delete process.env[name]
-    push.fail = null
   })
 
   const flush = () => billing.billingNotificationsSettled()
@@ -722,7 +761,7 @@ describe('payment without a Daylik owner', () => {
   })
 
   it('answers the webhook and keeps the payment when the push fails', async () => {
-    push.fail = Object.assign(new Error('push service down'), { statusCode: 500 })
+    push.failStatus = 500
     const warn = vi.mocked(console.warn)
     const [event] = await fake.externalPurchase({ offerId: OFFER_ID, deliver: false })
 
