@@ -21,7 +21,7 @@ import { localDateKey } from '~/lib/money'
  * input, undo, reset) is discarded instead of replacing the newer draft.
  */
 
-export type AssistantPhase = 'idle' | 'thinking' | 'applying' | 'done'
+export type AssistantPhase = 'idle' | 'thinking' | 'applying'
 
 export interface AssistantMessage {
   id:      string
@@ -79,8 +79,6 @@ const error     = ref<string | null>(null)
 const undoStack = shallowRef<Snapshot[]>([])
 /** Draft actions already written to the stores in this conversation. */
 const applied   = ref(new Set<string>())
-/** True while the mic session owns the composer (set by VoiceCapture). */
-const listening = ref(false)
 
 /** The turn currently waiting for the server, so it can be cancelled cleanly. */
 interface Inflight { controller: AbortController; before: Snapshot; input: string }
@@ -89,9 +87,22 @@ let inflight: Inflight | null = null
 let messageSeq = 0
 /** Which account the in-memory conversation belongs to; null → fresh. */
 let boundUid: string | null = null
+/** Bumped on every reset: async work started for an older owner must not touch the state. */
+let generation = 0
 
 let uidWatcherBound = false
 let sessionBridgeBound = false
+/** The page is being unloaded: a request the browser kills now was interrupted, not failed. */
+let leaving = false
+/**
+ * Account and page watchers live here, not in the first caller's component:
+ * sign-out unmounts that component, and the next account must still be followed.
+ */
+let lifetime: ReturnType<typeof effectScope> | null = null
+function forever<T>(fn: () => T): T | undefined {
+  lifetime ??= effectScope(true)
+  return lifetime.run(fn)
+}
 /** window.sessionStorage in the app; tests swap it. */
 let storageOverride: StorageLike | null = null
 
@@ -114,7 +125,23 @@ const uid = computed<string | null>(() => {
  * which keeps stubbed watchers in tests honest too.
  */
 function bridgeSession(source: SessionRefLike) {
-  watch(() => source.value ?? undefined, () => { sessionValue.value = source.value ?? undefined })
+  // The session is usually loaded before the first caller: read it now, then follow changes
+  // synchronously so a sign-out drops the conversation before anything else can write it.
+  sessionValue.value = source.value ?? undefined
+  watch(() => source.value ?? undefined, () => { sessionValue.value = source.value ?? undefined }, { flush: 'sync' })
+}
+
+function listenForUnload(page: Pick<EventTarget, 'addEventListener'>) {
+  // Chrome rejects pending fetches right after beforeunload, before pagehide.
+  page.addEventListener('beforeunload', () => { leaving = true })
+  page.addEventListener('pagehide', () => { leaving = true })
+  page.addEventListener('pageshow', () => { leaving = false })
+}
+
+/** Puts text that did not reach the assistant back into the composer without losing what is there. */
+function mergeIntoComposer(current: string, text: string) {
+  const kept = current.trim()
+  return kept && kept !== text ? `${kept} ${text}` : text
 }
 
 function activeStorage(): StorageLike | null {
@@ -206,12 +233,13 @@ function snapshot(): Snapshot {
 
 function restore(s: Snapshot) {
   messages.value = s.messages
-  draft.value = draft.value.length && s.draft.length ? s.draft : s.draft
+  draft.value = s.draft
   selected.value = new Set(s.selected)
 }
 
 /** Clears in-memory state; `id` → also drop that account's saved record. */
 function resetForAccountChange(id: string | null) {
+  generation++
   if (inflight) {
     inflight.controller.abort()
     inflight = null
@@ -224,14 +252,13 @@ function resetForAccountChange(id: string | null) {
   phase.value = 'idle'
   composer.value = ''
   error.value = null
-  listening.value = false
   messageSeq = 0
   const storage = activeStorage()
   if (id && storage) { try { storage.removeItem(storageKey(id)) } catch { /* ignore */ } }
 }
 
-/** Mirrors the conversation into sessionStorage on every state change. */
-watch([messages, draft, selected, undoStack, composer, applied], () => {
+/** Writes the conversation to sessionStorage; also called directly between apply writes. */
+function persist() {
   const storage = activeStorage()
   const id = uid.value
   if (!storage || !id) return
@@ -248,7 +275,8 @@ watch([messages, draft, selected, undoStack, composer, applied], () => {
     // unsent text back into the composer and mark the turn as interrupted.
     const steady = inflight
       ? { messages: inflight.before.messages, draft: inflight.before.draft, selected: inflight.before.selected }
-      : { messages: [...messages.value], draft: structuredClone(toRaw(draft.value)), selected: [...selected.value] }
+      // JSON.stringify reads through Vue proxies; structuredClone would throw on nested reactive arrays.
+      : { messages: messages.value, draft: draft.value, selected: [...selected.value] }
     storage.setItem(key, JSON.stringify({
       v:        STORE_VERSION,
       uid:      id,
@@ -258,12 +286,15 @@ watch([messages, draft, selected, undoStack, composer, applied], () => {
       selected: steady.selected,
       undo:     undoStack.value,
       applied:  [...applied.value],
-      composer: inflight ? inflight.input : composer.value,
-      interrupted: !!inflight,
+      composer: inflight ? mergeIntoComposer(composer.value, inflight.input) : composer.value,
+      // Kept until the user acts, so a second reload still shows why the text is back.
+      interrupted: !!inflight || error.value === 'voice.error_interrupted',
     } satisfies StoredConversation))
   }
   catch { /* quota or serialization failure — keep the in-memory copy */ }
-})
+}
+
+watch([messages, draft, selected, undoStack, composer, applied, error], persist)
 
 /**
  * Conversation state for the voice/text assistant (VoiceCapture).
@@ -283,8 +314,14 @@ export function useAssistant() {
 
   if (!sessionBridgeBound) {
     sessionBridgeBound = true
-    try { bridgeSession(useUserSession().session as unknown as SessionRefLike) }
+    let source: SessionRefLike | null = null
+    try { source = useUserSession().session as unknown as SessionRefLike }
     catch { /* outside a Nuxt context (unit tests): the session arrives via the hook */ }
+    if (source) {
+      const session = source
+      forever(() => bridgeSession(session))
+    }
+    if (import.meta.client) listenForUnload(window)
   }
 
   // First call binds the account; later account changes are handled reactively.
@@ -301,13 +338,13 @@ export function useAssistant() {
 
   if (!uidWatcherBound) {
     uidWatcherBound = true
-    watch(uid, () => {
+    forever(() => watch(uid, () => {
       const id = uid.value
       if (id === boundUid) return
       resetForAccountChange(boundUid)
       boundUid = id
       if (id) hydrate(id)
-    })
+    }, { flush: 'sync' }))
   }
 
   const needsAnswer = computed(() => messages.value.at(-1)?.question === true)
@@ -316,20 +353,6 @@ export function useAssistant() {
   /** A money row without an account can't be saved when the user has several accounts. */
   const missingAccount = computed(() => selectedActions.value.some(a => a.type === 'add_transaction' && !a.accountId))
   const canApply = computed(() => phase.value === 'idle' && selectedActions.value.length > 0 && !missingAccount.value)
-
-  /**
-   * Nothing to lose: safe to dismiss the sheet from outside. An in-flight turn,
-   * an active mic or any content keeps the sheet open.
-   */
-  const canDismiss = computed(() =>
-    phase.value === 'idle'
-    && !listening.value
-    && !messages.value.length
-    && !draft.value.length
-    && !composer.value.trim())
-
-  /** The mic session owns the composer while it runs; no hidden recording may outlive it. */
-  function setListening(active: boolean) { listening.value = active }
 
   /** The user's wall clock: relative dates ("в пятницу") resolve against it, not the server's. */
   function clock(): TurnRequest['clock'] {
@@ -341,13 +364,14 @@ export function useAssistant() {
     }
   }
 
-  /** Sends one user utterance. Returns false (input kept by the caller) on failure. */
+  /** Sends one user utterance. On failure the text goes back to the composer and false is returned. */
   async function send(text: string): Promise<boolean> {
     const input = text.trim().slice(0, ASSISTANT_LIMITS.maxInputChars)
     if (!input || phase.value !== 'idle') return false
 
     const turn = { controller: new AbortController(), before: snapshot(), input }
     inflight = turn
+    let unloading = false
     error.value = null
     phase.value = 'thinking'
 
@@ -378,14 +402,21 @@ export function useAssistant() {
       return true
     }
     catch (err) {
+      // Cancelled or the account changed: whoever stopped the turn owns its text.
       if (inflight !== turn) return false
+      // The page is unloading: keep the turn in flight so the saved record stays «interrupted».
+      if (leaving) {
+        unloading = true
+        return false
+      }
       restore(turn.before)
+      composer.value = mergeIntoComposer(composer.value, input)
       const rateLimited = typeof err === 'object' && err !== null && 'statusCode' in err && err.statusCode === 429
       error.value = rateLimited ? 'voice.error_busy' : 'voice.error_assistant'
       return false
     }
     finally {
-      if (inflight === turn) {
+      if (inflight === turn && !unloading) {
         inflight = null
         phase.value = 'idle'
       }
@@ -504,46 +535,43 @@ export function useAssistant() {
   }
 
   /**
-   * Writes the ticked actions. Stops at the first failure: actions already
-   * written leave the draft (a retry can't duplicate them), the rest stay.
-   * Written actions are recorded, so neither collapse nor reload ever applies
-   * them a second time.
+   * Writes the ticked actions. Stops at the first failure. Each acknowledged
+   * write leaves the draft and is saved before the next one starts, so a
+   * reload between two writes can't apply the first one again.
    */
   async function apply(): Promise<boolean> {
     if (!canApply.value) return false
+    const owner = generation
     phase.value = 'applying'
     error.value = null
 
     const ordered = [...selectedActions.value].sort((a, b) => APPLY_ORDER[a.type] - APPLY_ORDER[b.type])
     const createdProjects = new Map<string, string>()
-    const written = new Set<string>()
+    // References to projects created in this run now point at the real project.
+    const remap = (id: string | null | undefined) => (id && createdProjects.get(id)) || id
     try {
       for (const action of ordered) {
         await applyOne(action, createdProjects)
-        written.add(action.id)
+        // Signed out or cleared meanwhile: the rest of the draft is gone, never write into a new conversation.
+        if (generation !== owner) return false
+        applied.value = new Set([...applied.value, action.id])
+        draft.value = draft.value
+          .filter(a => a.id !== action.id)
+          .map((a) => {
+            if (a.type === 'create_task') return { ...a, projectId: remap(a.projectId) ?? null }
+            if (a.type === 'update_task' && a.changes.projectId !== undefined) return { ...a, changes: { ...a.changes, projectId: remap(a.changes.projectId) ?? null } }
+            return a
+          })
+        selected.value = new Set([...selected.value].filter(id => id !== action.id))
+        // Undoing past a write would resurrect an action that is already saved.
+        undoStack.value = []
+        persist()
       }
-      // Everything ticked is now in the stores; the same ids must not survive
-      // a collapse or reload as re-appliable actions.
-      applied.value = new Set([...applied.value, ...written])
-      draft.value = draft.value.filter(a => !written.has(a.id))
-      selected.value = new Set([...selected.value].filter(s => !written.has(s)))
-      phase.value = 'done'
+      phase.value = 'idle'
       return true
     }
     catch {
-      // References to projects created in this run now point at the real project.
-      const remap = (id: string | null | undefined) => (id && createdProjects.get(id)) || id
-      draft.value = draft.value
-        .filter(a => !written.has(a.id))
-        .map((a) => {
-          if (a.type === 'create_task') return { ...a, projectId: remap(a.projectId) ?? null }
-          if (a.type === 'update_task' && a.changes.projectId !== undefined) return { ...a, changes: { ...a.changes, projectId: remap(a.changes.projectId) ?? null } }
-          return a
-        })
-      selected.value = new Set([...selected.value].filter(id => !written.has(id)))
-      applied.value = new Set([...applied.value, ...written])
-      // Undoing past a partial write would resurrect actions that are already saved.
-      undoStack.value = []
+      if (generation !== owner) return false
       error.value = 'voice.error_apply'
       phase.value = 'idle'
       return false
@@ -569,10 +597,11 @@ export function useAssistant() {
     needsAnswer,
     missingAccount,
     canApply,
-    canDismiss,
-    canResume: computed(() => messages.value.length > 0),
+    // Unsent text counts too: an interrupted first message has no history yet.
+    canResume: computed(() => messages.value.length > 0 || composer.value.trim() !== ''),
     messageCount: computed(() => messages.value.length),
     selectedCount: computed(() => selectedActions.value.length),
+    canUndo: computed(() => undoStack.value.length > 0 && phase.value === 'idle'),
     send,
     cancelTurn,
     undoLast,
@@ -581,7 +610,6 @@ export function useAssistant() {
     update,
     reset,
     apply,
-    setListening,
   }
 }
 
@@ -593,13 +621,17 @@ export function __assistantTest(hooks: {
   session?: SessionRefLike | null
   storage?: StorageLike | null
   reset?: boolean
+  page?: Pick<EventTarget, 'addEventListener'>
 }) {
   if (hooks.session) {
     sessionValue.value = hooks.session.value ?? undefined
     bridgeSession(hooks.session)
   }
   if (hooks.storage !== undefined) storageOverride = hooks.storage
+  if (hooks.page) listenForUnload(hooks.page)
   if (hooks.reset) {
+    // A reload starts a fresh page.
+    leaving = false
     resetForAccountChange(null)
     boundUid = null
   }
