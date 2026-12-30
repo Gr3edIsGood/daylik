@@ -1,5 +1,7 @@
+import { createRequire } from 'node:module'
+import type * as Vue from 'vue'
 import type { DraftAction, TurnResponse } from '../shared/assistant'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * Minimal reactive primitives covering exactly what the composable uses.
@@ -30,6 +32,7 @@ const readonlyStub = <T,>(value: T): T => value
 const shallowRefStub = refStub
 const toRawStub = <T,>(value: T): T => value
 function watchStub(_source: unknown, callback: () => void): void { watchers.push(callback) }
+const effectScopeStub = () => ({ run: <T,>(fn: () => T): T => fn() })
 
 // The composable binds these at module scope, so they must exist before the
 // dynamic import in fresh() runs.
@@ -39,6 +42,7 @@ vi.stubGlobal('readonly', readonlyStub)
 vi.stubGlobal('shallowRef', shallowRefStub)
 vi.stubGlobal('toRaw', toRawStub)
 vi.stubGlobal('watch', watchStub)
+vi.stubGlobal('effectScope', effectScopeStub)
 
 /** Drains queued persistence/account watchers, as the Vue scheduler would. */
 function flushWatchers() {
@@ -52,7 +56,9 @@ async function settle() {
   await Promise.resolve()
 }
 
-const counters = vi.hoisted(() => ({ project: 0, task: 0, failTask: false }))
+const counters = vi.hoisted(() => ({
+  project: 0, task: 0, failTask: false, addTask: vi.fn<() => Promise<void>>(),
+}))
 
 vi.mock('../app/stores/projects', () => ({
   useProjectsStore: () => ({
@@ -65,6 +71,7 @@ vi.mock('../app/stores/tasks', () => ({
   useTasksStore: () => ({
     add: async () => {
       if (counters.failTask) throw new Error('offline')
+      await counters.addTask()
       counters.task++
     },
   }),
@@ -103,6 +110,7 @@ async function fresh() {
 beforeEach(() => {
   counters.project = 0
   counters.task = 0
+  counters.addTask.mockReset()
   store.clear()
   session.value = { user: { id: 'u1' } }
   sendTurn.mockReset()
@@ -189,6 +197,33 @@ describe('assistant conversation persistence', () => {
     await settle()
     expect(sendTurn).toHaveBeenCalledTimes(1) // never resent automatically
     expect(reopened.messages.value).toEqual([])
+  })
+
+  it('keeps a turn the browser kills on unload as interrupted, across repeated reloads', async () => {
+    const { promise, reject } = Promise.withResolvers<TurnResponse>()
+    sendTurn.mockReturnValueOnce(promise)
+    const { useAssistant, __assistantTest } = await fresh()
+    const page = new EventTarget()
+    __assistantTest({ page })
+
+    const first = useAssistant()
+    const pending = first.send('Buy paper')
+    flushWatchers()
+    page.dispatchEvent(new Event('beforeunload'))
+    reject(new TypeError('Failed to fetch')) // the browser drops the request while unloading
+    await pending
+    flushWatchers()
+
+    __assistantTest({ reset: true })
+    const reopened = useAssistant()
+    expect(reopened.composer.value).toBe('Buy paper')
+    expect(reopened.error.value).toBe('voice.error_interrupted')
+    expect(reopened.canResume.value).toBe(true) // nothing in the history yet, the text alone is worth reopening
+    flushWatchers() // the restored chat is saved again
+
+    __assistantTest({ reset: true })
+    expect(useAssistant().error.value).toBe('voice.error_interrupted')
+    expect(sendTurn).toHaveBeenCalledTimes(1)
   })
 
   it('rolls the history and draft back when the turn fails', async () => {
@@ -280,5 +315,142 @@ describe('assistant conversation persistence', () => {
     expect(counters.project).toBe(1)
     expect(counters.task).toBe(1)
     expect(after.draft.value).toEqual([])
+  })
+})
+
+describe('assistant with Nuxt session already loaded', () => {
+  // Vue is a dependency of Nuxt, not a direct dependency of the app.
+  const require = createRequire(import.meta.url)
+  const vue = createRequire(require.resolve('nuxt/package.json'))('vue') as typeof Vue
+  const auth = vue.ref<{ user?: { id: string } }>({})
+  let scope: Vue.EffectScope
+  /** The component that first calls useAssistant(); sign-out unmounts it. */
+  let view: Vue.EffectScope
+
+  beforeEach(() => {
+    auth.value = { user: { id: 'u1' } }
+    vi.stubGlobal('useUserSession', () => ({ session: auth }))
+  })
+
+  afterEach(() => {
+    view?.stop()
+    scope?.stop()
+    for (const [key, value] of Object.entries({
+      ref: refStub, computed: computedStub, readonly: readonlyStub,
+      shallowRef: shallowRefStub, toRaw: toRawStub, watch: watchStub, effectScope: effectScopeStub,
+    })) vi.stubGlobal(key, value)
+  })
+
+  async function boot() {
+    view?.stop()
+    scope?.stop()
+    scope = vue.effectScope()
+    view = vue.effectScope()
+    for (const key of ['ref', 'computed', 'readonly', 'shallowRef', 'toRaw'] as const) vi.stubGlobal(key, vue[key])
+    // Watchers made inside a component belong to it; the rest die with this boot.
+    vi.stubGlobal('watch', (...args: Parameters<typeof vue.watch>) =>
+      vue.getCurrentScope() ? vue.watch(...args) : scope.run(() => vue.watch(...args)))
+    // A detached scope must outlive the component, yet not leak into the next boot.
+    vi.stubGlobal('effectScope', () => scope.run(() => vue.effectScope())!)
+    vi.resetModules()
+    // Dynamic on purpose: each boot must re-evaluate the module like a page refresh.
+    // Module-level watchers and state are recreated without injecting an account.
+    const { useAssistant, __assistantTest } = await import('../app/composables/useAssistant')
+    __assistantTest({ storage: {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, value) => { store.set(key, value) },
+      removeItem: key => { store.delete(key) },
+    } })
+    return view.run(() => useAssistant())!
+  }
+
+  it('follows the next account after the first chat surface unmounts on sign-out', async () => {
+    sendTurn.mockResolvedValue(reply(paint))
+    const chat = await boot()
+    await chat.send('Alice history')
+    await vue.nextTick()
+    expect(store.has(keyFor('u1'))).toBe(true)
+    view.stop() // sign-out navigates to /auth and unmounts the first caller
+    auth.value = {}
+    await vue.nextTick()
+    auth.value = { user: { id: 'bob' } }
+    await vue.nextTick()
+    expect(chat.messages.value).toEqual([])
+    await chat.send('Bob input')
+    await vue.nextTick()
+    expect(store.has(keyFor('u1'))).toBe(false)
+    expect(JSON.parse(store.get(keyFor('bob'))!).messages.map((m: { content: string }) => m.content))
+      .toEqual(['Bob input', 'Here is the draft.'])
+  })
+
+  it('persists a conversation at authenticated startup and recovers a pending turn after refresh', async () => {
+    sendTurn.mockResolvedValueOnce(reply(paint, project))
+    const { promise, resolve } = Promise.withResolvers<TurnResponse>()
+    sendTurn.mockReturnValueOnce(promise)
+    const chat = await boot()
+    await chat.send('Paint the office')
+    chat.toggle(project.id)
+    const pending = chat.send('Find a brush')
+    await vue.nextTick()
+    const saved = store.has(keyFor('u1'))
+    const restored = await boot()
+    resolve(reply())
+    await pending
+    expect(saved).toBe(true)
+    expect(restored.messages.value.map(m => m.content)).toEqual(['Paint the office', 'Here is the draft.'])
+    expect(restored.draft.value).toEqual([paint, project])
+    expect([...restored.selected.value]).toEqual([paint.id])
+    expect(restored.composer.value).toBe('Find a brush')
+    expect(restored.error.value).toBe('voice.error_interrupted')
+    expect(sendTurn).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops the old account immediately and does not restore its late failed request', async () => {
+    const { promise, reject } = Promise.withResolvers<TurnResponse>()
+    sendTurn.mockResolvedValueOnce(reply(paint)).mockReturnValueOnce(promise)
+    const chat = await boot()
+    await chat.send('Alice history')
+    const pending = chat.send('Alice private input')
+    const signal = sendTurn.mock.lastCall?.[1].signal
+    auth.value = {}
+    await vue.nextTick()
+    const signedOut = { messages: chat.messages.value.length, aborted: signal.aborted }
+    auth.value = { user: { id: 'bob' } }
+    reject(new Error('late failure'))
+    await pending
+    await vue.nextTick()
+    expect(signedOut).toEqual({ messages: 0, aborted: true })
+    expect(chat.messages.value).toEqual([])
+    expect(chat.draft.value).toEqual([])
+    expect(chat.composer.value).toBe('')
+    expect(chat.error.value).toBeNull()
+    expect(store.has(keyFor('u1'))).toBe(false)
+  })
+
+  it('recovers only the unacknowledged action when refreshing between writes', async () => {
+    // Let the account watcher run even in the old implementation; isolate the apply defect.
+    auth.value = {}
+    const chat = await boot()
+    auth.value = { user: { id: 'u1' } }
+    await vue.nextTick()
+    sendTurn.mockResolvedValue(reply(project, { ...paint, projectId: project.id }))
+    await chat.send('Paint the office')
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    counters.addTask.mockImplementationOnce(() => {
+      started.resolve()
+      return finish.promise
+    })
+    const applying = chat.apply()
+    await started.promise
+    const saved = JSON.parse(store.get(keyFor('u1'))!)
+    expect(saved.draft).toEqual([{ ...paint, projectId: 'project-1' }])
+    expect(saved.selected).toEqual([paint.id])
+    const restored = await boot()
+    finish.reject(new Error('page unloaded'))
+    await applying
+    expect(await restored.apply()).toBe(true)
+    expect(counters.project).toBe(1)
+    expect(counters.task).toBe(1)
   })
 })

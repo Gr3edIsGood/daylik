@@ -91,14 +91,10 @@ function restoreToComposer(text: string) {
   focusComposer()
 }
 
-let turnSeq = 0
-/** The turn the user cancelled: cancelTurn already handed its text back. */
-let cancelledTurn = -1
-
+// A failed turn puts its text back into the shared composer itself, so a turn
+// dropped by sign-out can't hand the previous account's text to the next one.
 async function runTurn(input: string) {
-  const turn = ++turnSeq
-  const ok = await assistant.send(input)
-  if (!ok && cancelledTurn !== turn) restoreToComposer(input)
+  if (!await assistant.send(input)) focusComposer()
 }
 
 async function submit(text = composer.value) {
@@ -116,7 +112,6 @@ function onComposerKey(e: KeyboardEvent) {
 }
 
 function cancelTurn() {
-  cancelledTurn = turnSeq
   const text = assistant.cancelTurn()
   if (text) restoreToComposer(text)
 }
@@ -151,7 +146,6 @@ async function startRecording() {
   speechError.value = null
   error.value = null
   listening.value = true
-  assistant.setListening(true) // the mic owns the composer; no outside click may dismiss meanwhile
   let transcript: string
   try {
     transcript = await speech.record()
@@ -163,7 +157,6 @@ async function startRecording() {
   }
   finally {
     listening.value = false
-    assistant.setListening(false)
   }
   restoreToComposer(transcript)
 }
@@ -227,22 +220,21 @@ watch(() => messages.value.length, async (n, old) => {
 // ── Apply / reset / close ────────────────────────────────────────────────────
 
 let doneTimer: ReturnType<typeof setTimeout> | null = null
-
-watch(phase, (p) => {
-  if (p !== 'done') return
-  stopSpeaking()
-  doneTimer = setTimeout(finish, 1200)
-})
+/** «Saved» belongs to this opening of the panel; the shared conversation goes back to idle. */
+const saved = ref(false)
 
 function finish() {
   if (doneTimer) clearTimeout(doneTimer)
   doneTimer = null
+  saved.value = false
   emit('done')
 }
 
-function apply() {
+async function apply() {
   stopSpeaking()
-  assistant.apply()
+  if (!await assistant.apply()) return
+  saved.value = true
+  doneTimer = setTimeout(finish, 1200)
 }
 
 function clearAll() {
@@ -269,8 +261,6 @@ onMounted(() => window.addEventListener('keydown', onWindowKeydown))
 onBeforeUnmount(() => {
   stopSpeaking()
   window.removeEventListener('keydown', onWindowKeydown)
-  listening.value = false
-  assistant.setListening(false)
   if (doneTimer) clearTimeout(doneTimer)
 })
 </script>
@@ -278,7 +268,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <!-- Done -->
-    <div v-if="phase === 'done'" class="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-16" role="status">
+    <div v-if="saved" class="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-16" role="status">
       <span class="msg-in grid size-16 place-items-center rounded-full bg-primary/10 text-primary">
         <Check class="size-8" aria-hidden="true" />
       </span>
