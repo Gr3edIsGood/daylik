@@ -1,12 +1,9 @@
 import { pathAfterAuth } from '~/lib/signup'
 
-// Routes a visitor without a session is allowed to see: the public marketing
-// landing (the only crawlable route, see public/robots.txt) and the sign-in
-// page. A logged-in user has no business on either, so both redirect home.
+// Signed-in users skip the marketing landing and sign-in page.
 const PUBLIC_ROUTES = ['/welcome', '/auth']
-// Open to everyone, signed in or not: the license notices must be reachable
-// from the landing and from inside the app (GPLv3 legal notices).
-const OPEN_ROUTES = ['/licenses']
+// License notices and legal documents are open regardless of session.
+const OPEN_ROUTES = ['/licenses', '/terms', '/privacy', '/refunds']
 
 export default defineNuxtRouteMiddleware(async (to) => {
   if (OPEN_ROUTES.includes(to.path)) return

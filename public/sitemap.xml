@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Only the landing routes and the license notices are publicly crawlable: every
-  other view requires a session and renders the identical SPA shell.
+  Public landing, license notices and legal documents.
 -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
@@ -21,5 +20,14 @@
     <lastmod>2026-12-28</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://dayliker.com/terms</loc>
+  </url>
+  <url>
+    <loc>https://dayliker.com/privacy</loc>
+  </url>
+  <url>
+    <loc>https://dayliker.com/refunds</loc>
   </url>
 </urlset>
