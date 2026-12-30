@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Check } from '@lucide/vue'
 import type { JoinInvite } from '~/types'
 
 definePageMeta({ layout: false })   // full-screen, no nav
@@ -74,7 +75,9 @@ async function accept() {
         </div>
 
         <!-- Success state -->
-        <p v-if="done" role="status" class="font-semibold text-primary">{{ t('join.success') }}</p>
+        <p v-if="done" role="status" class="joined flex min-h-10 items-center gap-2 font-semibold text-primary">
+          <Check :size="20" aria-hidden="true" />{{ t('join.success') }}
+        </p>
 
         <!-- CTA button -->
         <UiButton
@@ -101,3 +104,7 @@ async function accept() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.joined { animation: pop-in 300ms var(--ease-out); }
+</style>

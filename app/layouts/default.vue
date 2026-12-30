@@ -120,23 +120,16 @@ watch(() => navConfig.value.showFinance, (on) => {
     <!-- ── Global overlays (both breakpoints) ── -->
     <Teleport to="body">
       <!-- Voice capture sheet -->
-      <Transition
-        enter-active-class="transition-all duration-300 ease-out"
-        enter-from-class="opacity-0"
-        enter-to-class="opacity-100"
-        leave-active-class="transition-all duration-200 ease-in"
-        leave-from-class="opacity-100"
-        leave-to-class="opacity-0"
-      >
+      <!-- The root itself has no transition, so Vue is told how long to wait. -->
+      <Transition name="voice" :duration="{ enter: 300, leave: 200 }">
         <div
           v-if="showVoice"
-          class="fixed inset-0 z-50 flex flex-col justify-end"
-          style="background: var(--scrim)"
+          class="voice fixed inset-0 z-50 flex flex-col justify-end"
           @click.self="showVoice = false"
         >
           <div
-            class="bg-card rounded-t-3xl flex flex-col w-full max-w-[720px] mx-auto"
-            style="max-height: 92dvh; padding-bottom: env(safe-area-inset-bottom); animation: sheet-up .32s cubic-bezier(.2,.85,.25,1)"
+            class="voice-sheet relative bg-card rounded-t-3xl flex flex-col w-full max-w-[720px] mx-auto"
+            style="max-height: 92dvh; padding-bottom: env(safe-area-inset-bottom)"
           >
             <div class="w-10 h-1.5 shrink-0 rounded-full bg-border mx-auto mt-3 mb-1" />
             <VoiceCapture @done="showVoice = false" />
@@ -362,5 +355,20 @@ watch(() => navConfig.value.showFinance, (on) => {
   /* Pages are centred: the same gutter on both keeps the composer's edges on the page's. */
   .app-main, .app-composer { scrollbar-gutter: stable both-edges; }
   .app-composer { overflow: hidden; }
+}
+
+/* The scrim fades in place while the sheet travels, so they move separately. */
+.voice::before { content: ""; position: absolute; inset: 0; background: var(--scrim); }
+.voice-enter-active::before { transition: opacity 300ms var(--ease-out); }
+.voice-leave-active::before { transition: opacity 200ms var(--ease-out); }
+.voice-enter-active .voice-sheet { transition: transform 300ms var(--ease-out), opacity 300ms var(--ease-out); }
+.voice-leave-active .voice-sheet { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out); }
+.voice-enter-from::before,
+.voice-leave-to::before { opacity: 0; }
+.voice-enter-from .voice-sheet,
+.voice-leave-to .voice-sheet { transform: translateY(100%); }
+@media (prefers-reduced-motion: reduce) {
+  .voice-enter-from .voice-sheet,
+  .voice-leave-to .voice-sheet { opacity: 0; transform: none; }
 }
 </style>

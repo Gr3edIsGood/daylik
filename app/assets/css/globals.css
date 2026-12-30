@@ -216,6 +216,19 @@
 @keyframes fade-in  { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pop-in   { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes sheet-down { to { transform: translateY(100%); } }
+@keyframes panel-in  { from { transform: translateX(100%); } }
+@keyframes panel-out { to { transform: translateX(100%); } }
+@keyframes fade-out { to { opacity: 0; } }
+
+/* ── Sheets ──────────────────────────────────────────────────────────────── */
+/* Keyframes, not transitions: reka-ui keeps a closing sheet in the page only for a CSS animation. */
+.sheet-overlay[data-state="open"]   { animation: fade-in 300ms var(--ease-out); }
+.sheet-overlay[data-state="closed"] { animation: fade-out 200ms var(--ease-out) forwards; }
+.sheet-bottom[data-state="open"]    { animation: sheet-up 300ms var(--ease-out); }
+.sheet-bottom[data-state="closed"]  { animation: sheet-down 200ms var(--ease-out) forwards; }
+.sheet-right[data-state="open"]     { animation: panel-in 300ms var(--ease-out); }
+.sheet-right[data-state="closed"]   { animation: panel-out 200ms var(--ease-out) forwards; }
 
 /* ── Mechanical button press ─────────────────────────────────────────────── */
 .btn-press {
@@ -237,6 +250,14 @@
   box-shadow: none;
 }
 
+/* ── Rows that change place: <TransitionGroup name="list"> ───────────────── */
+/* A leaving row goes at once and frees its place, so the rest can close the gap.
+   Not display: none, Vue then skips the move of the other rows. */
+.list-move { transition: transform 200ms var(--ease-out); }
+.list-enter-active { transition: opacity 200ms ease; }
+.list-enter-from { opacity: 0; }
+.list-leave-active { position: absolute; visibility: hidden; }
+
 /* ── Subtle press for icon buttons and list choices ──────────────────────── */
 .press-subtle {
   transition: transform 160ms var(--ease-out), opacity 150ms ease;
@@ -248,8 +269,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; }
+  :is(.sheet-overlay, .sheet-bottom, .sheet-right)[data-state="open"]   { animation: fade-in 200ms ease !important; }
+  :is(.sheet-overlay, .sheet-bottom, .sheet-right)[data-state="closed"] { animation: fade-out 200ms ease forwards !important; }
   .press-subtle { transition: opacity 150ms ease; }
   .press-subtle:active { transform: none; }
+  .list-move { transition: none; }
   .btn-press { transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease !important; }
   .btn-press:active { transform: none !important; }
 }
