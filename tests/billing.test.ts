@@ -377,6 +377,40 @@ describe('webhook events', () => {
     expect(ent.getAccess(user).allowed).toBe(false)
   })
 
+  it.each(['success first', 'failure first'] as const)(
+    'keeps the paid March period with renewal deliveries in order: %s',
+    async (order) => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        vi.setSystemTime(new Date('2027-03-15T12:00:00Z'))
+        const { user, intentId, subscriptionId } = await paidUser(false)
+        const january = '2027-01-01T00:00:00Z'
+        const march = '2027-03-01T00:00:00Z'
+        const april = Date.parse('2027-04-01T00:00:00Z')
+        const initial = fake.event('payment.success', {
+          id: intentId, subscriptionId, processedAt: january,
+        }, Date.parse(january))
+        const success = fake.event('subscription.recurring.payment.success', {
+          id: randomUUID(), subscriptionId, createdAt: march, processedAt: march,
+        }, Date.parse(march))
+        const failure = fake.event('subscription.recurring.payment.failed', {
+          id: randomUUID(), subscriptionId, createdAt: '2027-02-01T00:00:00Z',
+          processedAt: '2027-02-02T00:00:00Z',
+        }, Date.parse('2027-02-02T00:00:00Z'))
+
+        const renewals = order === 'success first' ? [success, failure] : [failure, success]
+        expect((await deliver([initial, ...renewals])).map(result => result.status)).toEqual([200, 200, 200])
+
+        expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true, periodEndsAt: april })
+        expect(ent.getAccess(user, april - 1).allowed).toBe(true)
+        expect(paymentByProvider(failure.data.object.id)).toMatchObject({ status: 'failed', user_id: user })
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
   it('revokes access on a full refund but not on a partial one', async () => {
     const partial = await paidUser()
     await fake.refund(partial.intentId, { partial: true })
