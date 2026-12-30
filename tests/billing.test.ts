@@ -1,0 +1,497 @@
+import Database from 'better-sqlite3'
+import { createServer } from 'node:http'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Server } from 'node:http'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PLUS_LIMITS } from '../shared/plus'
+import type { FakeLava } from '../scripts/fake-lava.mjs'
+import { signLavaWebhook, startFakeLava } from '../scripts/fake-lava.mjs'
+import type * as Billing from '../server/utils/billing'
+import type * as Entitlements from '../server/utils/entitlements'
+
+// The billing API runs on a real h3 server and talks over HTTP to the fake
+// lava.top, which signs and delivers webhooks back to it. server/db opens
+// <cwd>/.data/daylik.db on import, and the API handlers import it, so every
+// server module is loaded below, after the chdir into the temporary directory;
+// static imports of them would open the wrong database.
+const originalCwd = process.cwd()
+const workDir = mkdtempSync(join(tmpdir(), 'daylik-billing-'))
+// h3 is a dependency of nuxt, not of the project; load the copy the app uses.
+const h3 = createRequire(createRequire(import.meta.url).resolve('nuxt/package.json'))('h3')
+
+const DAY = 24 * 60 * 60 * 1000
+const API_KEY = 'test-api-key'
+const SECRET = 'whsec_test_secret'
+const OFFER_ID = randomUUID()
+const SETTINGS: Record<string, string> = {
+  PLUS_ENABLED: 'true',
+  LAVA_API_KEY: API_KEY,
+  LAVA_WEBHOOK_SECRET: SECRET,
+  LAVA_OFFER_ID: OFFER_ID,
+  PLUS_SELLER_NAME: 'Seller',
+  PLUS_SELLER_INN: '000000000000',
+  PLUS_SUPPORT_CONTACT: 'support@example.com',
+}
+
+let raw: Database.Database
+let ent: typeof Entitlements
+let billing: typeof Billing
+let appServer: Server
+let appUrl: string
+let fake: FakeLava
+
+type Row = Record<string, unknown>
+const userPayments = (userId: string) => raw.prepare(`SELECT * FROM payments WHERE user_id = ? ORDER BY created_at`).all(userId) as Row[]
+const paymentByProvider = (id: string) => raw.prepare(`SELECT * FROM payments WHERE provider_payment_id = ?`).get(id) as Row | undefined
+const subscription = (id: string) => raw.prepare(`SELECT * FROM subscriptions WHERE id = ?`).get(id) as Row | undefined
+const invoiceCalls = () => fake.calls.filter(call => call.path === '/api/v3/invoice').length
+
+/** A user whose trial is long over, so access comes only from a subscription. */
+function addUser(): string {
+  const id = randomUUID()
+  raw.prepare(`INSERT INTO users (id, username, password_hash, created_at, trial_started_at) VALUES (?, ?, 'x', '2026-01-01T00:00:00Z', ?)`)
+    .run(id, id, Date.now() - 60 * DAY)
+  return id
+}
+
+async function api(path: string, user: string | null, body?: unknown, headers: Record<string, string> = {}) {
+  const response = await fetch(`${appUrl}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(user && { 'x-test-user': user }), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  return { status: response.status, json: (await response.json()) as Row }
+}
+
+const checkout = (user: string, body: unknown = { email: 'buyer@example.com', currency: 'RUB' }, headers?: Record<string, string>) =>
+  api('/api/billing/checkout', user, body, headers)
+
+/** Checkout through the API, then the buyer pays; returns the ids involved. */
+async function paidUser(deliver = true) {
+  const user = addUser()
+  expect((await checkout(user)).status).toBe(200)
+  const intentId = userPayments(user)[0]!.provider_payment_id as string
+  const events = await fake.pay(intentId, { deliver })
+  const subscriptionId = fake.intents.get(intentId).subscriptionId as string
+  return { user, intentId, subscriptionId, events }
+}
+
+const deliver = async (events: Array<{ eventId: string }>) => {
+  const results = []
+  for (const event of events) results.push(await fake.deliver(event))
+  return results
+}
+
+beforeAll(async () => {
+  mkdirSync(join(workDir, '.data'))
+  process.chdir(workDir)
+  ent = await import('../server/utils/entitlements')
+  billing = await import('../server/utils/billing')
+
+  for (const name of ['defineEventHandler', 'readBody', 'readRawBody', 'getHeader', 'createError'] as const) vi.stubGlobal(name, h3[name])
+  vi.stubGlobal('requireUserId', async (event: unknown) => {
+    const id = h3.getHeader(event, 'x-test-user')
+    if (!id) throw h3.createError({ statusCode: 401, statusMessage: 'Not authenticated' })
+    return id
+  })
+  for (const name of ['createCheckout', 'cancelBillingSubscription', 'processBillingWebhook', 'BillingRequestError', 'BILLING_WEBHOOK_MAX_BYTES'] as const) {
+    vi.stubGlobal(name, billing[name])
+  }
+
+  const app = h3.createApp({
+    // Deterministic JSON error bodies for the assertions below.
+    onError: (error, event) => {
+      const code = error as { statusCode?: number; message?: string; data?: unknown }
+      h3.setResponseStatus(event, code.statusCode ?? 500)
+      event.node.res.setHeader('Content-Type', 'application/json')
+      event.node.res.end(JSON.stringify({ statusCode: code.statusCode ?? 500, message: code.message, data: code.data }))
+    },
+  })
+
+  const router = h3.createRouter()
+  router.post('/api/billing/checkout', (await import('../server/api/billing/checkout.post')).default)
+  router.post('/api/billing/cancel', (await import('../server/api/billing/cancel.post')).default)
+  router.post('/api/billing/webhook', (await import('../server/api/billing/webhook.post')).default)
+  app.use(router)
+  appServer = createServer(h3.toNodeListener(app))
+  const listening = Promise.withResolvers<void>()
+  appServer.listen(0, '127.0.0.1', listening.resolve)
+  await listening.promise
+  appUrl = `http://127.0.0.1:${(appServer.address() as AddressInfo).port}`
+
+  fake = await startFakeLava({ apiKey: API_KEY, webhookSecret: SECRET, webhookUrl: `${appUrl}/api/billing/webhook` })
+  raw = new Database(join(workDir, '.data', 'daylik.db'))
+})
+
+afterAll(async () => {
+  vi.unstubAllGlobals()
+  await fake.close()
+  const closed = Promise.withResolvers<void>()
+  appServer.close(() => closed.resolve())
+  await closed.promise
+  raw.close()
+  process.chdir(originalCwd)
+})
+
+beforeEach(() => {
+  Object.assign(process.env, SETTINGS, { LAVA_API_BASE: fake.url })
+  Object.assign(fake, { autoDeliver: true, invoiceDelayMs: 0, invoiceFailStatus: null })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  for (const name of [...Object.keys(SETTINGS), 'LAVA_API_BASE']) delete process.env[name]
+})
+
+describe('checkout', () => {
+  it('creates an invoice and links its payment id to the user before returning the link', async () => {
+    const user = addUser()
+    const res = await checkout(user, { email: 'buyer@example.com', currency: 'RUB' }, { origin: 'https://daylik.example' })
+
+    expect(res.status).toBe(200)
+    const [row] = userPayments(user)
+    expect(row).toMatchObject({ kind: 'checkout', status: 'pending', currency: 'RUB', amount_minor: 29900, buyer_email: 'buyer@example.com' })
+    expect(res.json).toEqual({ paymentId: row!.id, paymentUrl: `${fake.url}/pay/${row!.provider_payment_id}` })
+    expect(row!.expires_at as number - Date.now()).toBeGreaterThan(DAY - 60_000)
+
+    const invoice = fake.calls.findLast(call => call.path === '/api/v3/invoice')!.body
+    expect(invoice).toMatchObject({
+      email: 'buyer@example.com',
+      offerId: OFFER_ID,
+      currency: 'RUB',
+      periodicity: 'MONTHLY',
+      successful_return_url: 'https://daylik.example/?plus=success',
+    })
+  })
+
+  it('does not create an invoice without lava.top keys, offer, seller details or support contact', async () => {
+    const user = addUser()
+    const before = invoiceCalls()
+    for (const name of Object.keys(SETTINGS).filter(name => name !== 'PLUS_ENABLED')) {
+      delete process.env[name]
+      const res = await checkout(user)
+      expect(res.status, name).toBe(503)
+      expect(res.json, name).toMatchObject({ message: 'billing_unavailable', data: { reason: 'billing_not_configured' } })
+      process.env[name] = SETTINGS[name]
+    }
+    delete process.env.PLUS_ENABLED
+    expect((await checkout(user)).json).toMatchObject({ message: 'billing_unavailable', data: { reason: 'plus_disabled' } })
+
+    expect(invoiceCalls()).toBe(before)
+    expect(userPayments(user)).toEqual([])
+  })
+
+  it('rejects a bad request and an anonymous one', async () => {
+    const user = addUser()
+    expect((await checkout(user, { email: 'not-an-email', currency: 'RUB' })).json).toMatchObject({ statusCode: 400, message: 'billing_invalid_request' })
+    expect((await checkout(user, { email: 'a@example.com', currency: 'EUR' })).status).toBe(400)
+    expect((await api('/api/billing/checkout', null, { email: 'a@example.com', currency: 'RUB' })).status).toBe(401)
+  })
+
+  it('creates one invoice for two quick clicks', async () => {
+    const user = addUser()
+    const before = invoiceCalls()
+    fake.invoiceDelayMs = 200
+
+    const results = await Promise.all([checkout(user), checkout(user)])
+
+    expect(results.map(r => r.status).sort()).toEqual([200, 409])
+    expect(results.find(r => r.status === 409)!.json.message).toBe('billing_checkout_pending')
+    expect(invoiceCalls()).toBe(before + 1)
+    expect(userPayments(user)).toHaveLength(1)
+  })
+
+  it('refuses a second invoice while a subscription renews', async () => {
+    const { user } = await paidUser()
+    const before = invoiceCalls()
+
+    const res = await checkout(user)
+
+    expect(res).toMatchObject({ status: 409, json: { message: 'billing_subscription_active' } })
+    expect(invoiceCalls()).toBe(before)
+  })
+
+  it('replaces an expired unpaid invoice and still credits a late payment of it to its owner', async () => {
+    const user = addUser()
+    expect((await checkout(user, { email: 'buyer@example.com', currency: 'USD' })).status).toBe(200)
+    const [first] = userPayments(user)
+    expect(first!.expires_at as number - Date.now()).toBeLessThanOrEqual(15 * 60 * 1000)
+    expect((await checkout(user)).json.message).toBe('billing_checkout_pending')
+
+    // The link has run out.
+    raw.prepare(`UPDATE payments SET expires_at = ? WHERE id = ?`).run(Date.now() - 1, first!.id)
+    expect((await checkout(user)).status).toBe(200)
+    expect(userPayments(user).map(r => r.status)).toEqual(['expired', 'pending'])
+
+    // The buyer pays the old link anyway.
+    await fake.pay(first!.provider_payment_id as string)
+    expect(paymentByProvider(first!.provider_payment_id as string)).toMatchObject({ status: 'succeeded', user_id: user })
+    expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true })
+  })
+
+  it('lets the user retry after the provider request fails', async () => {
+    const user = addUser()
+    fake.invoiceFailStatus = 500
+    expect((await checkout(user)).json).toMatchObject({ statusCode: 502, message: 'billing_provider_error' })
+    expect(userPayments(user).map(r => r.status)).toEqual(['failed'])
+
+    fake.invoiceFailStatus = null
+    expect((await checkout(user)).status).toBe(200)
+  })
+
+  it('lets the user retry after a process died before getting the link', async () => {
+    const user = addUser()
+    // Reservation left by a request that never got an answer from the provider.
+    const now = Date.now()
+    raw.prepare(`INSERT INTO payments (id, user_id, kind, status, currency, expires_at, created_at, updated_at) VALUES (?, ?, 'checkout', 'pending', 'RUB', ?, ?, ?)`)
+      .run(randomUUID(), user, now + 60_000, now, now)
+    expect((await checkout(user)).json.message).toBe('billing_checkout_pending')
+
+    raw.prepare(`UPDATE payments SET expires_at = ? WHERE user_id = ?`).run(Date.now() - 1, user)
+    expect((await checkout(user)).status).toBe(200)
+    expect(userPayments(user).map(r => r.status)).toEqual(['expired', 'pending'])
+  })
+
+  it('grants nothing when the buyer returns to the site with status=success', async () => {
+    fake.autoDeliver = false
+    const user = addUser()
+    const { json } = await checkout(user, undefined, { origin: 'https://daylik.example' })
+
+    const back = await fetch(json.paymentUrl as string, { method: 'POST', body: new URLSearchParams({ result: 'success' }), redirect: 'manual' })
+    expect(back.status).toBe(303)
+    expect(back.headers.get('location')).toBe('https://daylik.example/?plus=success&status=success')
+
+    expect(ent.getPlusStatus(user)).toMatchObject({ state: 'expired', accessEndsAt: null })
+    expect(userPayments(user)[0]!.status).toBe('pending')
+
+    // Access comes from the signed webhook.
+    await deliver(fake.events.slice(-1))
+    expect(ent.getPlusStatus(user).state).toBe('active')
+  })
+})
+
+describe('webhook signature', () => {
+  const event = () => fake.event('payment.failed', { id: randomUUID() })
+  const stored = (eventId: string) => raw.prepare(`SELECT * FROM billing_events WHERE event_id = ?`).get(eventId)
+  const now = () => Math.floor(Date.now() / 1000)
+
+  it('rejects a wrong secret, a missing header and a changed body', async () => {
+    const e1 = event()
+    expect((await fake.deliver(e1, { secrets: ['whsec_other'] })).status).toBe(401)
+    expect((await fake.deliver(e1, { signature: '' })).status).toBe(401)
+    const body = JSON.stringify(e1)
+    const tampered = body.replace('payment.failed', 'payment.success')
+    expect((await fake.deliver(e1, { raw: tampered, signature: signLavaWebhook(body, [SECRET]) })).status).toBe(401)
+    expect(stored(e1.eventId)).toBeUndefined()
+  })
+
+  it('rejects a signature older or newer than 5 minutes', async () => {
+    const e1 = event()
+    expect((await fake.deliver(e1, { timestamp: now() - 301 })).status).toBe(401)
+    expect((await fake.deliver(e1, { timestamp: now() + 301 })).status).toBe(401)
+    expect(stored(e1.eventId)).toBeUndefined()
+    expect((await fake.deliver(e1, { timestamp: now() - 290 })).status).toBe(200)
+  })
+
+  it('accepts any of several v1 values while a secret is being replaced', async () => {
+    expect((await fake.deliver(event(), { secrets: ['whsec_old', SECRET] })).status).toBe(200)
+  })
+
+  it('rejects a signed body that is not a v3 event', async () => {
+    const e1 = event()
+    const rawBody = JSON.stringify({ ...e1, version: 2 })
+    expect((await fake.deliver(e1, { raw: rawBody })).status).toBe(400)
+    expect((await fake.deliver(e1, { raw: '{"version":' })).status).toBe(400)
+  })
+})
+
+describe('webhook events', () => {
+  it('applies a repeated delivery once', async () => {
+    const { subscriptionId, events } = await paidUser()
+    const period = subscription(subscriptionId)!.period_ends_at
+
+    const [again] = await deliver(events)
+    expect(again!.status).toBe(200)
+    expect(JSON.parse(again!.body)).toEqual({ ok: true, duplicate: true })
+    expect(subscription(subscriptionId)!.period_ends_at).toBe(period)
+
+    const renewal = await fake.renew(subscriptionId, { deliver: false })
+    await deliver([...renewal, ...renewal, ...renewal])
+    const renewed = subscription(subscriptionId)!.period_ends_at as number
+    expect(renewed).toBe(billing.addBillingMonth(Date.parse(renewal[0]!.data.object.createdAt)))
+    expect(renewed).toBeGreaterThan(period as number)
+    expect(raw.prepare(`SELECT count(*) AS n FROM payments WHERE provider_subscription_id = ? AND kind = 'recurring'`).get(subscriptionId)).toEqual({ n: 1 })
+  })
+
+  it('keeps a cancellation that arrives before the payment it follows', async () => {
+    const { user, subscriptionId, events: paid } = await paidUser(false)
+    const cancelled = await fake.cancel(subscriptionId, { deliver: false })
+    const accessEndsAt = Date.parse(cancelled[0]!.data.object.accessEndsAt)
+
+    await deliver([...cancelled, ...paid])
+
+    expect(subscription(subscriptionId)).toMatchObject({ status: 'cancelled', user_id: user, period_ends_at: accessEndsAt })
+    expect(ent.getAccess(user, accessEndsAt - 1)).toMatchObject({ state: 'cancelled', allowed: true })
+    expect(ent.getAccess(user, accessEndsAt + 1).allowed).toBe(false)
+  })
+
+  it('does not revive an expired subscription with older events', async () => {
+    const { user, subscriptionId, events: paid } = await paidUser(false)
+    const cancelled = await fake.cancel(subscriptionId, { deliver: false })
+    const expired = await fake.expire(subscriptionId, { deliver: false })
+
+    await deliver([...expired, ...cancelled, ...paid])
+
+    expect(subscription(subscriptionId)!.status).toBe('expired')
+    expect(ent.getAccess(user).allowed).toBe(false)
+  })
+
+  it('gives access until the end of the period plus the renewal grace', async () => {
+    const { user, subscriptionId } = await paidUser()
+    const period = subscription(subscriptionId)!.period_ends_at as number
+
+    expect(ent.getAccess(user, period + PLUS_LIMITS.renewalGraceMs - 1).allowed).toBe(true)
+    expect(ent.getAccess(user, period + PLUS_LIMITS.renewalGraceMs + 1).allowed).toBe(false)
+  })
+
+  it('ends access after a failed renewal, even if an older renewal arrives later', async () => {
+    const { user, subscriptionId } = await paidUser()
+    const late = await fake.renew(subscriptionId, { deliver: false })
+    const period = subscription(subscriptionId)!.period_ends_at as number
+    // Within the grace period while the provider retries the charge.
+    expect(ent.getAccess(user, period + DAY).allowed).toBe(true)
+
+    await fake.renew(subscriptionId, { fail: true })
+    expect(subscription(subscriptionId)!.status).toBe('expired')
+    expect(ent.getAccess(user).allowed).toBe(false)
+
+    await deliver(late)
+    expect(subscription(subscriptionId)!.status).toBe('expired')
+    expect(ent.getAccess(user).allowed).toBe(false)
+  })
+
+  it('revokes access on a full refund but not on a partial one', async () => {
+    const partial = await paidUser()
+    await fake.refund(partial.intentId, { partial: true })
+    expect(ent.getAccess(partial.user)).toMatchObject({ state: 'active', allowed: true })
+
+    const full = await paidUser()
+    await fake.refund(full.intentId)
+    expect(paymentByProvider(full.intentId)!.status).toBe('refunded')
+    expect(subscription(full.subscriptionId)!.status).toBe('revoked')
+    expect(ent.getAccess(full.user).allowed).toBe(false)
+  })
+
+  it('revokes access on a refund of a renewal', async () => {
+    const { user, subscriptionId } = await paidUser()
+    await fake.renew(subscriptionId)
+    const renewalId = [...fake.renewals.values()].findLast(r => r.subscriptionId === subscriptionId).id
+    await fake.refund(renewalId)
+    expect(subscription(subscriptionId)!.status).toBe('revoked')
+    expect(ent.getAccess(user).allowed).toBe(false)
+  })
+
+  it('revokes access on a chargeback', async () => {
+    const { user, intentId, subscriptionId } = await paidUser()
+    await fake.chargeback(intentId)
+    expect(paymentByProvider(intentId)!.status).toBe('chargeback')
+    expect(subscription(subscriptionId)!.status).toBe('revoked')
+    expect(ent.getAccess(user).allowed).toBe(false)
+  })
+
+  it('keeps a refund that arrives before the payment', async () => {
+    const { user, intentId, subscriptionId, events: paid } = await paidUser(false)
+    const refund = await fake.refund(intentId, { deliver: false })
+
+    await deliver([...refund, ...paid])
+
+    expect(paymentByProvider(intentId)).toMatchObject({ status: 'refunded', user_id: user })
+    expect(subscription(subscriptionId)!.status).toBe('revoked')
+    expect(ent.getAccess(user).allowed).toBe(false)
+  })
+
+  it('stores a payment made outside Daylik without an owner, even with a known buyer email', async () => {
+    const user = addUser()
+    await checkout(user, { email: 'shared@example.com', currency: 'RUB' })
+
+    const [event] = await fake.externalPurchase({ email: 'shared@example.com', offerId: OFFER_ID })
+    const object = event!.data.object
+
+    expect(paymentByProvider(object.id)).toMatchObject({ kind: 'external', status: 'succeeded', user_id: null, buyer_email: 'shared@example.com' })
+    expect(subscription(object.subscriptionId)).toMatchObject({ status: 'active', user_id: null })
+    expect(ent.getAccess(user).allowed).toBe(false)
+    expect(userPayments(user).map(r => r.status)).toEqual(['pending'])
+  })
+
+  it('ignores the seller\'s other products and unknown event types', async () => {
+    const [event] = await fake.externalPurchase({ offerId: randomUUID() })
+    expect(subscription(event!.data.object.subscriptionId)).toBeUndefined()
+
+    const donation = fake.event('donation.success', { id: randomUUID() })
+    expect((await fake.deliver(donation)).status).toBe(200)
+    expect(raw.prepare(`SELECT processed_at FROM billing_events WHERE event_id = ?`).get(donation.eventId)).toMatchObject({ processed_at: expect.any(Number) })
+  })
+})
+
+describe('cancel', () => {
+  it('stops renewal at lava.top and keeps access until the end of the paid period', async () => {
+    const { user, subscriptionId } = await paidUser()
+    const period = subscription(subscriptionId)!.period_ends_at as number
+
+    const res = await api('/api/billing/cancel', user)
+
+    expect(res).toMatchObject({ status: 200, json: { accessEndsAt: new Date(period).toISOString() } })
+    expect(fake.calls.some(call => call.method === 'DELETE' && call.path === `/api/v2/subscriptions/${subscriptionId}`)).toBe(true)
+    expect(fake.subscriptions.get(subscriptionId).cancelledAt).toBeDefined()
+    expect(subscription(subscriptionId)!.status).toBe('cancelled')
+    expect(ent.getAccess(user, period - 1)).toMatchObject({ state: 'cancelled', allowed: true })
+    // No renewal grace after a cancellation.
+    expect(ent.getAccess(user, period + 1).allowed).toBe(false)
+
+    expect((await api('/api/billing/cancel', user)).json).toMatchObject({ statusCode: 404, message: 'billing_subscription_not_found' })
+  })
+
+  it('takes the provider state when the subscription was already cancelled there', async () => {
+    const { user, subscriptionId } = await paidUser()
+    await fake.cancel(subscriptionId, { deliver: false })
+
+    const res = await api('/api/billing/cancel', user)
+
+    expect(res.status).toBe(200)
+    expect(subscription(subscriptionId)!.status).toBe('cancelled')
+  })
+
+  it('answers 404 without a subscription', async () => {
+    expect((await api('/api/billing/cancel', addUser())).status).toBe(404)
+  })
+})
+
+describe('reconciliation', () => {
+  it('catches renewals, cancellations and expiries whose webhooks never arrived', async () => {
+    const renewed = await paidUser()
+    const cancelled = await paidUser()
+    const expired = await paidUser()
+    const period = subscription(renewed.subscriptionId)!.period_ends_at as number
+    await fake.renew(renewed.subscriptionId, { deliver: false })
+    await fake.cancel(cancelled.subscriptionId, { deliver: false })
+    await fake.expire(expired.subscriptionId, { deliver: false })
+
+    const result = await billing.reconcileSubscriptions()
+
+    expect(result.failed).toBe(0)
+    expect(subscription(renewed.subscriptionId)).toMatchObject({
+      status: 'active',
+      period_ends_at: Date.parse(fake.subscriptions.get(renewed.subscriptionId).nextChargeAt),
+    })
+    expect(subscription(renewed.subscriptionId)!.period_ends_at).toBeGreaterThan(period)
+    expect(subscription(cancelled.subscriptionId)!.status).toBe('cancelled')
+    expect(subscription(expired.subscriptionId)!.status).toBe('expired')
+  })
+})
