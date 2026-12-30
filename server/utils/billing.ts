@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gt, inArray, isNull, lte } from 'drizzle-orm'
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../db/index'
 import { billingEvents, payments, subscriptions } from '../db/schema'
@@ -16,6 +16,7 @@ import { isBillingAvailable, isPlusEnabled, plusSettings } from './entitlements'
 import {
   cancelLavaSubscription,
   createLavaInvoice,
+  getLavaPaymentIntent,
   getLavaSubscription,
   LavaEventSchema,
   LavaResponseError,
@@ -140,7 +141,14 @@ export async function createCheckout(
   db.transaction((tx) => {
     const now = Date.now()
     expireStaleCheckouts(tx, now, userId)
-    if (renewingSubscription(tx, userId, now)) throw new BillingRequestError(409, 'billing_subscription_active')
+    const paidAccess = tx.select({ id: subscriptions.id }).from(subscriptions).where(and(
+      eq(subscriptions.userId, userId),
+      or(
+        and(eq(subscriptions.status, 'active'), gt(subscriptions.periodEndsAt, now - PLUS_LIMITS.renewalGraceMs)),
+        and(eq(subscriptions.status, 'cancelled'), gt(subscriptions.periodEndsAt, now)),
+      ),
+    )).get()
+    if (paidAccess) throw new BillingRequestError(409, 'billing_subscription_active')
     const open = tx.select({ expiresAt: payments.expiresAt }).from(payments)
       .where(and(eq(payments.userId, userId), eq(payments.kind, 'checkout'), eq(payments.status, 'pending')))
       .get()
@@ -392,11 +400,15 @@ function applySubscriptionObject(
     cancelledAt: object.cancelledAt,
     at,
   }
-  if (event === 'subscription.expired' || object.status === 'CANCELLED' || object.status === 'FAILED' || object.terminatedAt) {
+  const cancelled = event === 'subscription.cancelled' || object.cancelledAt != null || object.status === 'CANCELLED'
+  if (event === 'subscription.expired' || object.status === 'FAILED' || object.terminatedAt != null
+    || (object.status === 'CANCELLED' && (object.accessEndsAt ?? at) <= at)) {
     applySubscriptionChange(tx, id, { ...base, status: 'expired', endedAt: object.terminatedAt ?? object.accessEndsAt ?? at })
     return
   }
-  if (event === 'subscription.cancelled' || object.cancelledAt) {
+  // The documented live cancellation shape is ACTIVE + cancelledAt. Honor a
+  // future accessEndsAt even if the provider labels the snapshot CANCELLED.
+  if (cancelled) {
     applySubscriptionChange(tx, id, { ...base, status: 'cancelled', periodEndsAt: object.accessEndsAt })
     return
   }
@@ -535,6 +547,7 @@ export async function cancelBillingSubscription(userId: string): Promise<Billing
     }
     if (object.status === 'ACTIVE' && !object.cancelledAt) throw new BillingRequestError(502, 'billing_provider_error')
     db.transaction(tx => applySubscriptionObject(tx, subscription.id, object, Date.now()), { behavior: 'immediate' })
+    return { accessEndsAt: new Date(accessEnd(subscription.id)).toISOString() }
   }
 
   const now = Date.now()
@@ -543,6 +556,33 @@ export async function cancelBillingSubscription(userId: string): Promise<Billing
 }
 
 // ─── Reconciliation ──────────────────────────────────────────────────────────
+
+// An invoice can be paid up to a day after checkout. Two weeks covers that
+// plus the provider's ~3 days of retries and multiple missed daily runs.
+const FIRST_PAYMENT_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000
+
+async function reconcileFirstPayment(id: string, providerId: string, now: number) {
+  const intent = await getLavaPaymentIntent(providerId)
+  if (intent.id !== providerId) throw new Error('Unexpected payment intent ID')
+  if (intent.status !== 'COMPLETED' || !intent.subscriptionId) return
+
+  const subscription = await getLavaSubscription(intent.subscriptionId)
+  if (subscription.id !== intent.subscriptionId || subscription.firstPaymentIntentId !== providerId) {
+    throw new Error('Subscription does not match the first payment')
+  }
+  const paidAt = intent.processedAt ?? subscription.createdAt
+  if (paidAt == null) throw new Error('Completed payment has no confirmed payment date')
+
+  db.transaction((tx) => {
+    // A webhook can settle or revoke the invoice while the provider calls are in flight.
+    const pending = tx.select({ id: payments.id }).from(payments).where(and(
+      eq(payments.id, id), isNotNull(payments.userId), inArray(payments.status, ['pending', 'expired']),
+    )).get()
+    if (!pending) return
+    applyFirstPayment(tx, { ...intent, processedAt: paidAt }, paidAt, true)
+    applySubscriptionObject(tx, subscription.id, subscription, now)
+  }, { behavior: 'immediate' })
+}
 
 /**
  * Compares every subscription that still grants or may grant access with
@@ -565,5 +605,22 @@ export async function reconcileSubscriptions(now = Date.now()): Promise<{ checke
       console.error(`[billing] reconcile ${id} failed:`, err instanceof Error ? err.message : err)
     }
   }
-  return { checked: open.length, failed }
+  const unconfirmed = db.select({ id: payments.id, providerId: payments.providerPaymentId }).from(payments)
+    .where(and(
+      eq(payments.kind, 'checkout'),
+      inArray(payments.status, ['pending', 'expired']),
+      isNotNull(payments.providerPaymentId),
+      isNotNull(payments.userId),
+      gte(payments.createdAt, now - FIRST_PAYMENT_LOOKBACK_MS),
+    )).all()
+  for (const { id, providerId } of unconfirmed) {
+    try {
+      await reconcileFirstPayment(id, providerId!, now)
+    }
+    catch (err) {
+      failed++
+      console.error(`[billing] reconcile payment ${providerId} failed:`, err instanceof Error ? err.message : err)
+    }
+  }
+  return { checked: open.length + unconfirmed.length, failed }
 }

@@ -55,7 +55,7 @@ export function signLavaWebhook(raw, secrets, t = Math.floor(Date.now() / 1000))
  * @property {(intentId: string, options?: {fail?: boolean, deliver?: boolean}) => Promise<object[]>} pay
  * @property {(options?: {email?: string, currency?: string, offerId?: string, deliver?: boolean}) => Promise<object[]>} externalPurchase
  * @property {(subscriptionId: string, options?: {fail?: boolean, deliver?: boolean}) => Promise<object[]>} renew
- * @property {(subscriptionId: string, options?: {deliver?: boolean}) => Promise<object[]>} cancel
+ * @property {(subscriptionId: string, options?: {deliver?: boolean, status?: 'ACTIVE'|'CANCELLED'}) => Promise<object[]>} cancel
  * @property {(subscriptionId: string, options?: {deliver?: boolean}) => Promise<object[]>} expire
  * @property {(paymentId: string, options?: {partial?: boolean, deliver?: boolean}) => Promise<object[]>} refund
  * @property {(paymentId: string, options?: {deliver?: boolean}) => Promise<object[]>} chargeback
@@ -209,10 +209,11 @@ export async function startFakeLava({
     },
 
     /** Same as DELETE /api/v2/subscriptions/{id}. */
-    async cancel(subscriptionId, { deliver } = {}) {
+    async cancel(subscriptionId, { deliver, status = 'ACTIVE' } = {}) {
       const subscription = mustGetSubscription(subscriptionId)
       if (subscription.status !== 'ACTIVE' || subscription.cancelledAt) throw new Error(`subscription ${subscriptionId} is not active`)
       const now = Date.now()
+      subscription.status = status
       subscription.cancelledAt = iso(now)
       subscription.accessEndsAt = subscription.nextChargeAt
       delete subscription.nextChargeAt
@@ -348,6 +349,12 @@ export async function startFakeLava({
       })
     }
 
+    const payment = path.match(/^\/api\/v1\/payment-intents\/([^/]+)$/)
+    if (payment && req.method === 'GET') {
+      const intent = intents.get(decodeURIComponent(payment[1]))
+      return intent ? send(res, 200, intentObject(intent)) : apiError(res, 404, 'Payment intent not found')
+    }
+
     const match = path.match(/^\/api\/v2\/subscriptions\/([^/]+)$/)
     if (match) {
       const subscription = subscriptions.get(decodeURIComponent(match[1]))
@@ -385,7 +392,9 @@ export async function startFakeLava({
     if (kind === 'payments' && action === 'refund') return done(await fake.refund(id, { partial: flag('partial') }))
     if (kind === 'payments' && action === 'chargeback') return done(await fake.chargeback(id))
     if (kind === 'subscriptions' && action === 'renew') return done(await fake.renew(id, { fail: flag('fail') }))
-    if (kind === 'subscriptions' && action === 'cancel') return done(await fake.cancel(id))
+    if (kind === 'subscriptions' && action === 'cancel') {
+      return done(await fake.cancel(id, { status: body.status === 'CANCELLED' ? 'CANCELLED' : 'ACTIVE' }))
+    }
     if (kind === 'subscriptions' && action === 'expire') return done(await fake.expire(id))
     return apiError(res, 404, 'Unknown action')
   }

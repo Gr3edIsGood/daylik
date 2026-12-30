@@ -200,8 +200,9 @@ describe('checkout', () => {
         return Promise.resolve(Response.json({ id: randomUUID(), paymentUrl: `${fake.url}/pay/test` }))
       })
 
-      expect((await checkout(addUser(), undefined, { origin: appUrl })).status).toBe(200)
-      expect((await checkout(addUser(), undefined, { origin: 'https://daylik.example' })).status).toBe(200)
+      const users = [addUser(), addUser()] as const
+      expect((await checkout(users[0], undefined, { origin: appUrl })).status).toBe(200)
+      expect((await checkout(users[1], undefined, { origin: 'https://daylik.example' })).status).toBe(200)
 
       expect(invoiceBodies).toHaveLength(2)
       for (const name of ['successful_return_url', 'failure_return_url', 'cancel_return_url']) {
@@ -212,6 +213,8 @@ describe('checkout', () => {
         failure_return_url: 'https://daylik.example/?plus=failure',
         cancel_return_url: 'https://daylik.example/?plus=cancel',
       })
+      // These invoices exist only in the stub above; the fake would answer 404 to their reconciliation.
+      raw.prepare(`DELETE FROM payments WHERE user_id IN (?, ?)`).run(...users)
     },
   )
 
@@ -278,6 +281,37 @@ describe('checkout', () => {
     await fake.pay(first!.provider_payment_id as string)
     expect(paymentByProvider(first!.provider_payment_id as string)).toMatchObject({ status: 'succeeded', user_id: user })
     expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true })
+  })
+
+  it.each(['ACTIVE', 'CANCELLED'] as const)(
+    'refuses a new invoice until a cancelled paid period ends (provider status %s)',
+    async (status) => {
+      const { user, subscriptionId } = await paidUser()
+      await fake.cancel(subscriptionId, { status })
+      const accessEndsAt = subscription(subscriptionId)!.period_ends_at as number
+      const before = invoiceCalls()
+
+      expect(await checkout(user)).toMatchObject({ status: 409, json: { message: 'billing_subscription_active' } })
+      expect(invoiceCalls()).toBe(before)
+
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        vi.setSystemTime(accessEndsAt + 1)
+        expect((await checkout(user)).status).toBe(200)
+      }
+      finally {
+        vi.useRealTimers()
+      }
+      expect(invoiceCalls()).toBe(before + 1)
+    },
+  )
+
+  it.each(['refund', 'chargeback'] as const)('allows a new purchase right after a %s', async (kind) => {
+    const { user, intentId } = await paidUser()
+    await fake[kind](intentId)
+
+    expect(ent.getAccess(user).allowed).toBe(false)
+    expect((await checkout(user)).status).toBe(200)
   })
 
   it('lets the user retry after the provider request fails', async () => {
@@ -372,6 +406,42 @@ describe('webhook events', () => {
     expect(renewed).toBe(billing.addBillingMonth(Date.parse(renewal[0]!.data.object.createdAt)))
     expect(renewed).toBeGreaterThan(period as number)
     expect(raw.prepare(`SELECT count(*) AS n FROM payments WHERE provider_subscription_id = ? AND kind = 'recurring'`).get(subscriptionId)).toEqual({ n: 1 })
+  })
+
+  it.each(['ACTIVE', 'CANCELLED'] as const)(
+    'keeps paid access until accessEndsAt after subscription.cancelled with status %s',
+    async (status) => {
+      const { user, subscriptionId } = await paidUser()
+      const [event] = await fake.cancel(subscriptionId, { status })
+      const accessEndsAt = Date.parse(event!.data.object.accessEndsAt)
+
+      expect(event!.data.object.status).toBe(status)
+      expect(ent.getAccess(user)).toMatchObject({ state: 'cancelled', allowed: true, accessEndsAt })
+      expect(ent.getAccess(user, accessEndsAt - 1).allowed).toBe(true)
+      expect(ent.getAccess(user, accessEndsAt + 1)).toMatchObject({ state: 'expired', allowed: false })
+    },
+  )
+
+  it.each(['refund', 'chargeback'] as const)('still revokes a cancelled CANCELLED-status period at once on a %s', async (kind) => {
+    const { user, intentId, subscriptionId } = await paidUser()
+    await fake.cancel(subscriptionId, { status: 'CANCELLED' })
+    expect(ent.getAccess(user).allowed).toBe(true)
+
+    await fake[kind](intentId)
+
+    expect(subscription(subscriptionId)!.status).toBe('revoked')
+    expect(ent.getAccess(user).allowed).toBe(false)
+  })
+
+  it('ends access when a CANCELLED snapshot says access has already ended', async () => {
+    const { user, subscriptionId } = await paidUser()
+    const ended = Date.now() - 1000
+    await fake.deliver(fake.event('subscription.cancelled', {
+      id: subscriptionId, status: 'CANCELLED', cancelledAt: new Date(ended).toISOString(), accessEndsAt: new Date(ended).toISOString(),
+    }))
+
+    expect(subscription(subscriptionId)!.status).toBe('expired')
+    expect(ent.getAccess(user).allowed).toBe(false)
   })
 
   it('keeps a cancellation that arrives before the payment it follows', async () => {
@@ -536,15 +606,21 @@ describe('cancel', () => {
     expect((await api('/api/billing/cancel', user)).json).toMatchObject({ statusCode: 404, message: 'billing_subscription_not_found' })
   })
 
-  it('takes the provider state when the subscription was already cancelled there', async () => {
-    const { user, subscriptionId } = await paidUser()
-    await fake.cancel(subscriptionId, { deliver: false })
+  it.each(['ACTIVE', 'CANCELLED'] as const)(
+    'takes the provider state when the subscription was already cancelled there (status %s)',
+    async (status) => {
+      const { user, subscriptionId } = await paidUser()
+      await fake.cancel(subscriptionId, { deliver: false, status })
+      const accessEndsAt = Date.parse(fake.subscriptions.get(subscriptionId).accessEndsAt)
 
-    const res = await api('/api/billing/cancel', user)
+      const res = await api('/api/billing/cancel', user)
 
-    expect(res.status).toBe(200)
-    expect(subscription(subscriptionId)!.status).toBe('cancelled')
-  })
+      expect(res).toMatchObject({ status: 200, json: { accessEndsAt: new Date(accessEndsAt).toISOString() } })
+      expect(subscription(subscriptionId)!.status).toBe('cancelled')
+      expect(ent.getAccess(user, accessEndsAt - 1)).toMatchObject({ state: 'cancelled', allowed: true })
+      expect(ent.getAccess(user, accessEndsAt + 1).allowed).toBe(false)
+    },
+  )
 
   it('answers 404 without a subscription', async () => {
     expect((await api('/api/billing/cancel', addUser())).status).toBe(404)
@@ -571,5 +647,76 @@ describe('reconciliation', () => {
     expect(subscription(renewed.subscriptionId)!.period_ends_at).toBeGreaterThan(period)
     expect(subscription(cancelled.subscriptionId)!.status).toBe('cancelled')
     expect(subscription(expired.subscriptionId)!.status).toBe('expired')
+  })
+
+  it('keeps access until accessEndsAt for a CANCELLED snapshot whose webhook never arrived', async () => {
+    const { user, subscriptionId } = await paidUser()
+    await fake.cancel(subscriptionId, { deliver: false, status: 'CANCELLED' })
+    const accessEndsAt = Date.parse(fake.subscriptions.get(subscriptionId).accessEndsAt)
+
+    expect((await billing.reconcileSubscriptions()).failed).toBe(0)
+
+    expect(subscription(subscriptionId)!.status).toBe('cancelled')
+    expect(ent.getAccess(user, accessEndsAt - 1)).toMatchObject({ state: 'cancelled', allowed: true })
+    expect(ent.getAccess(user, accessEndsAt + 1).allowed).toBe(false)
+  })
+
+  it.each(['pending', 'expired'] as const)(
+    'recovers a paid %s invoice whose payment webhook never arrived, once',
+    async (rowStatus) => {
+      const { user, intentId, subscriptionId, events } = await paidUser(false)
+      raw.prepare(`UPDATE payments SET status = ? WHERE provider_payment_id = ?`).run(rowStatus, intentId)
+      expect(ent.getAccess(user).allowed).toBe(false)
+
+      expect((await billing.reconcileSubscriptions()).failed).toBe(0)
+
+      expect(paymentByProvider(intentId)).toMatchObject({ status: 'succeeded', user_id: user, provider_subscription_id: subscriptionId })
+      expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true })
+      const period = subscription(subscriptionId)!.period_ends_at
+
+      // Neither a second run nor the late webhook adds a payment or extends the period.
+      const reads = fake.calls.length
+      await billing.reconcileSubscriptions()
+      expect(fake.calls.slice(reads).some(call => call.path === `/api/v1/payment-intents/${intentId}`)).toBe(false)
+      await deliver(events)
+      expect(subscription(subscriptionId)!.period_ends_at).toBe(period)
+      expect(raw.prepare(`SELECT count(*) AS n FROM payments WHERE provider_payment_id = ?`).get(intentId)).toEqual({ n: 1 })
+      expect(userPayments(user)).toHaveLength(1)
+
+      // The next renewal finds the owner.
+      const [renewal] = await fake.renew(subscriptionId)
+      expect(paymentByProvider(renewal!.data.object.id)).toMatchObject({ kind: 'recurring', status: 'succeeded', user_id: user })
+    },
+  )
+
+  it('grants nothing for an unpaid invoice and keeps checking others when one lookup fails', async () => {
+    const unpaid = addUser()
+    expect((await checkout(unpaid)).status).toBe(200)
+    const unpaidId = userPayments(unpaid)[0]!.provider_payment_id as string
+    const broken = addUser()
+    expect((await checkout(broken)).status).toBe(200)
+    const brokenId = userPayments(broken)[0]!.provider_payment_id as string
+    fake.intents.delete(brokenId)
+    const { user: paid, intentId } = await paidUser(false)
+
+    const result = await billing.reconcileSubscriptions()
+
+    expect(result.failed).toBeGreaterThanOrEqual(1)
+    expect(paymentByProvider(unpaidId)!.status).toBe('pending')
+    expect(ent.getAccess(unpaid).allowed).toBe(false)
+    expect(ent.getAccess(broken).allowed).toBe(false)
+    expect(paymentByProvider(intentId)!.status).toBe('succeeded')
+    expect(ent.getAccess(paid).allowed).toBe(true)
+  })
+
+  it('does not look up invoices older than the reconciliation window', async () => {
+    const { user, intentId } = await paidUser(false)
+    raw.prepare(`UPDATE payments SET created_at = ? WHERE provider_payment_id = ?`).run(Date.now() - 15 * DAY, intentId)
+    const reads = fake.calls.length
+
+    await billing.reconcileSubscriptions()
+
+    expect(fake.calls.slice(reads).some(call => call.path === `/api/v1/payment-intents/${intentId}`)).toBe(false)
+    expect(ent.getAccess(user).allowed).toBe(false)
   })
 })

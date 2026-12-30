@@ -160,6 +160,9 @@ async function exportAccount() {
           {{ t('plus.trial_hint', { days: trialDays }) }}
         </p>
         <p v-if="endLine" class="text-sm text-muted-foreground">{{ endLine }}</p>
+        <p v-if="status.state === 'cancelled'" class="text-sm text-muted-foreground">
+          {{ t('plus.resubscribe_after_access') }}
+        </p>
         <p v-if="status.state !== 'expired' && status.remaining !== null" class="text-sm">
           {{ t('plus.remaining', { remaining: status.remaining, total: PLUS_LIMITS.assistantTurns }) }}
         </p>
@@ -195,7 +198,7 @@ async function exportAccount() {
           <UiButton v-else ref="cancelButton" variant="outline" class="w-full" @click="openCancel">{{ t('plus.cancel') }}</UiButton>
         </template>
 
-        <form v-else-if="payment !== 'waiting'" class="grid gap-2" @submit.prevent="checkout">
+        <form v-else-if="status.state !== 'cancelled' && payment !== 'waiting'" class="grid gap-2" @submit.prevent="checkout">
           <label :for="emailId" class="text-sm font-medium">{{ t('plus.email') }}</label>
           <UiInput :id="emailId" v-model="email" class="h-11" type="email" autocomplete="email" autocapitalize="none" required />
           <label :for="currencyId" class="text-sm font-medium">{{ t('plus.currency') }}</label>

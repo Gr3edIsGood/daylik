@@ -357,6 +357,7 @@
     },
     "trial_hint": "Your first assistant request starts a {days}-day free trial. No card needed.",
     "access_until": "Access until {date}",
+    "resubscribe_after_access": "You can subscribe again after your current access ends.",
     "renews_at": "Renews on {date}",
     "remaining": "{remaining} of {total} requests left in the last 24 hours",
     "reset_at": "Next request frees up {date}",

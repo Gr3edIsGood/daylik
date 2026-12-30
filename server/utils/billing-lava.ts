@@ -102,6 +102,11 @@ export async function createLavaInvoice(input: LavaInvoiceRequest): Promise<{ id
   return LavaInvoiceSchema.parse(await response.json())
 }
 
+export async function getLavaPaymentIntent(id: string): Promise<LavaObject> {
+  const response = await lavaRequest(`/api/v1/payment-intents/${encodeURIComponent(id)}`)
+  return LavaObjectSchema.parse(await response.json())
+}
+
 export async function getLavaSubscription(id: string): Promise<LavaObject> {
   const response = await lavaRequest(subscriptionPath(id))
   return LavaObjectSchema.parse(await response.json())
