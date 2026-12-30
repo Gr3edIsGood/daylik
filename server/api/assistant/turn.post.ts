@@ -13,7 +13,7 @@ export default defineEventHandler(async (event): Promise<TurnResponse> => {
   const ctx = loadAssistantContext(userId, parsed.data.locale)
   const started = Date.now()
   try {
-    const { dropped, ...response } = await runAssistantTurn(parsed.data, ctx, createGroqChat())
+    const { dropped, ...response } = await runAssistantTurn(parsed.data, ctx, createAssistantChat())
     // Counts only — transcripts and drafts are personal data and stay out of logs.
     console.info(`[assistant] ok ${Date.now() - started}ms actions=${response.draft.length} dropped=${dropped} question=${response.needsAnswer}`)
     return response

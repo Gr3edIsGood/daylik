@@ -1,22 +1,24 @@
 /**
  * Live assistant eval: runs scripts/eval/cases.ts through the production turn
- * code (runAssistantTurn + createGroqChat) against real models and reports
+ * code (runAssistantTurn + createAssistantChat) against real models and reports
  * per-model pass rates, latency and token use.
  *
  *   pnpm eval:voice-ai -- --models openai/gpt-oss-120b@low,openai/gpt-oss-20b@low [--only money,dates] [--per-category 3] [--tpm 4000] [--repeat 2]
  *
- * Needs GROQ_API_KEY and network access to api.groq.com. The JSON report goes
- * to stdout, the human summary to stderr. Model output is non-deterministic:
+ * Needs AI_API_KEY and, for a provider other than Groq, AI_BASE_URL; all models
+ * of one run come from that provider. The JSON report goes to stdout, the
+ * human summary to stderr. Model output is non-deterministic:
  * compare rates across runs, don't read a single flip as a regression.
  *
- * Rate limits are per model and shared with production when run with the
- * production key (free tier: 8000 tokens/min, 1000 requests/day). --tpm caps
- * this run's token use per model per minute; leave headroom for real users.
+ * Rate limits are shared with production when run with the production key.
+ * --tpm caps this run's token use per model per minute; leave headroom for real
+ * users. The default suits Groq's free tier (8000 tokens/min, 1000 requests/day);
+ * raise it on a paid plan.
  * Configs run concurrently; configs of the same model share one budget.
  */
 import type { DraftAction, HistoryMessage } from '../shared/assistant'
 import { runAssistantTurn, type AssistantContext, type ChatFn } from '../server/utils/assistant'
-import { createGroqChat, ASSISTANT_MODEL, ASSISTANT_REASONING, type ReasoningEffort } from '../server/utils/groq'
+import { createAssistantChat, ASSISTANT_MODEL, ASSISTANT_REASONING, type ReasoningEffort } from '../server/utils/assistantModel'
 import { BASE_CONTEXT, BASE_CONTEXT_EN, DEFAULT_CLOCK, type ActionMatcher, type EvalCase, type Expectation } from './eval/fixtures'
 import { CASES } from './eval/cases'
 
@@ -123,7 +125,7 @@ async function runCase(c: EvalCase, model: string, reasoningEffort: ReasoningEff
   const chat: ChatFn = messages => budget.run(async (record) => {
     const t = Date.now()
     try {
-      return await createGroqChat(model, {
+      return await createAssistantChat(model, {
         reasoningEffort,
         onUsage: (u) => {
           usage.promptTokens += u.promptTokens
