@@ -176,6 +176,8 @@ describe('assistant turn limit', () => {
     const err = await rejection(user)
     expect(err).toMatchObject({ statusCode: 429, message: 'plus_limit', data: { resetAt: expectedReset } })
     expect(ent.getPlusStatus(user)).toMatchObject({ remaining: 0, resetAt: expectedReset })
+    // The blocked request spends no turn: the model is not called.
+    expect(model).not.toHaveBeenCalled()
 
     // The reservation expires and the request goes through without waiting.
     vi.setSystemTime(T0 - 2 * MINUTE + ent.RESERVATION_TTL_MS)
