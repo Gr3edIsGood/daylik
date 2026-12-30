@@ -8,10 +8,12 @@ data
 dist
 *.tsbuildinfo
 
-# Local agent instructions, settings and plans
+# Local agent instructions, settings, plans and research notes
 /.gitworkflow
 /.claude
 /plans
+/docs
+/DAYLIK_PLUS_PLAN.md
 
 # Node
 node_modules
