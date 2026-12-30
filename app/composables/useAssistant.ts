@@ -406,6 +406,13 @@ export function useAssistant() {
       selected.value = new Set(res.draft
         .filter(a => !previous.has(a.id) || selected.value.has(a.id))
         .map(a => a.id))
+      // A pending key belongs to one card: the assistant may reuse an id for a different
+      // task, and that one must be created, not answered with the earlier write.
+      writeKeys.value = Object.fromEntries(Object.entries(writeKeys.value).filter(([id]) => {
+        const before = draft.value.find(a => a.id === id)
+        const after = res.draft.find(a => a.id === id)
+        return before && after && JSON.stringify(before) === JSON.stringify(after)
+      }))
       draft.value = res.draft
       messages.value = [...messages.value, { id: `m${++messageSeq}`, role: 'assistant', content: res.reply, question: res.needsAnswer }]
       if (res.draft.some(a => a.type === 'add_transaction')) await financeStore.hydrate().catch(() => {})
