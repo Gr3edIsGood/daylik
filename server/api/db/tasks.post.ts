@@ -1,6 +1,6 @@
 import { db }            from '../../db/index'
 import { tasks, projects, users, pushSubscriptions } from '../../db/schema'
-import { eq, and }       from 'drizzle-orm'
+import { eq, and, or, isNull, lt } from 'drizzle-orm'
 import { sendNotification, setVapidDetails } from 'web-push'
 import { getProjectPermission, getProjectUserIds } from '../../utils/permissions'
 
@@ -70,10 +70,28 @@ export default defineEventHandler(async (event) => {
     // `userId` must never be client-settable, and an unknown key would blow
     // up Drizzle's set() builder at runtime.
     const WRITABLE = ['title', 'description', 'status', 'priority', 'dueDate', 'dueTime', 'labels', 'notifyTimes', 'recurrence'] as const
-    const { id, _action, projectId, ...rest } = body
+    const { id, _action, projectId, writeSeq, idempotencyKey, ...rest } = body
     const data: Record<string, unknown> = {}
     for (const k of WRITABLE) {
       if (rest[k] !== undefined) data[k] = rest[k]
+    }
+
+    // A numbered write may only land if no newer write was recorded on this
+    // task. Only it sets write_seq; unnumbered edits (forms, status toggles)
+    // keep the old last-arrival path and leave the recorded number alone.
+    let seq: number | undefined
+    if (writeSeq !== undefined && writeSeq !== null) {
+      if (typeof writeSeq !== 'number' || !Number.isSafeInteger(writeSeq) || writeSeq < 1) {
+        throw createError({ statusCode: 400, message: 'Invalid write sequence' })
+      }
+      seq = writeSeq
+    }
+    let key: string | undefined
+    if (idempotencyKey !== undefined && idempotencyKey !== null) {
+      if (typeof idempotencyKey !== 'string' || !/^[\w-]{1,128}$/.test(idempotencyKey)) {
+        throw createError({ statusCode: 400, message: 'Invalid idempotency key' })
+      }
+      key = idempotencyKey
     }
 
     // Moving a task is owner/author-only, and the target project must be
@@ -90,19 +108,32 @@ export default defineEventHandler(async (event) => {
       data.projectId = String(projectId)
     }
 
-    db.update(tasks).set({
+    const guard = seq !== undefined
+      ? and(
+          eq(tasks.id, id),
+          or(isNull(tasks.writeSeq), lt(tasks.writeSeq, seq)),
+          key !== undefined ? eq(tasks.idempotencyKey, key) : undefined,
+        )!
+      : eq(tasks.id, id)
+
+    const result = db.update(tasks).set({
       ...data,
       labels:      data.labels !== undefined ? JSON.stringify(data.labels) : undefined,
       notifyTimes: data.notifyTimes !== undefined
         ? (Array.isArray(data.notifyTimes) && data.notifyTimes.length ? JSON.stringify(data.notifyTimes) : null)
         : undefined,
+      ...(seq !== undefined ? { writeSeq: seq } : {}),
       updatedAt: now,
-    }).where(eq(tasks.id, id)).run()
+    }).where(guard).run()
+
+    // A stale numbered write changed nothing: report it without announcing a
+    // change, the client re-reads the task instead of showing «Saved».
+    if (seq !== undefined && result.changes === 0) return { ok: true, applied: false }
 
     for (const uid of new Set([...getProjectUserIds(data.projectId ?? task.projectId), ...getProjectUserIds(task.projectId)])) {
       broadcastSync(uid, 'tasks')
     }
-    return { ok: true }
+    return { ok: true, applied: true }
   }
 
   // ── ADD — need at least 'edit' permission ─────────────────────────────────
@@ -138,7 +169,7 @@ export default defineEventHandler(async (event) => {
     .onConflictDoNothing({ target: [tasks.userId, tasks.idempotencyKey] }).run()
   if (!inserted.changes) {
     // A retry of a create that already landed: return that task; no second row, broadcast or push.
-    const { idempotencyKey: _key, ...existing } = db.select().from(tasks)
+    const { idempotencyKey: _key, writeSeq: _seq, ...existing } = db.select().from(tasks)
       .where(and(eq(tasks.userId, userId), eq(tasks.idempotencyKey, idempotencyKey as string))).get()!
     return { ...existing, labels: JSON.parse(existing.labels), notifyTimes: existing.notifyTimes ? JSON.parse(existing.notifyTimes) : [] }
   }
