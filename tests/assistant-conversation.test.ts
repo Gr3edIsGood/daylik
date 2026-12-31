@@ -58,14 +58,15 @@ async function settle() {
 }
 
 const counters = vi.hoisted(() => ({
-  project: 0, task: 0, failTask: false, addTask: vi.fn<(body: { title: string; projectId: string; idempotencyKey?: string }) => Promise<unknown>>(),
+  project: 0, projectList: [] as Array<{ id: string }>, task: 0, failTask: false, addTask: vi.fn<(body: { title: string; projectId: string; idempotencyKey?: string }) => Promise<unknown>>(),
   updateTask: vi.fn<(id: string, data: Record<string, unknown>) => Promise<unknown>>(),
 }))
 
 vi.mock('../app/stores/projects', () => ({
   useProjectsStore: () => ({
     add: async () => ({ id: `project-${++counters.project}` }),
-    items: [],
+    // Empty unless a test fills it: the list the app resolves project ids against.
+    items: counters.projectList,
     inboxId: 'inbox',
   }),
 }))
@@ -113,6 +114,7 @@ async function fresh() {
 
 beforeEach(() => {
   counters.project = 0
+  counters.projectList.length = 0
   counters.task = 0
   counters.addTask.mockReset()
   counters.updateTask.mockReset()
@@ -337,12 +339,14 @@ async function taskEndpoint() {
     // Dynamic on purpose: the DB module opens SQLite on evaluation, after the mock above.
     const { default: post } = await import('../server/api/db/tasks.post')
     sql.exec(`INSERT INTO projects (id,user_id,name,created_at,updated_at)
-      VALUES ('inbox','u1','Inbox','',''), ('inbox-u1','u1','Inbox','',''), ('inbox-u2','u2','Inbox','','')`)
+      VALUES ('inbox','u1','Inbox','',''), ('inbox-u1','u1','Inbox','',''), ('inbox-u2','u2','Inbox','',''),
+        ('project-1','u1','Office','',''), ('p-office','u1','Office','',''), ('p-home','u1','Home','',''), ('p-gone','u1','Gone','','')`)
     return {
       // Through JSON, as over HTTP: values that don't serialize are dropped, not passed on.
       post: (body: unknown, userId = 'u1') => post({ body: JSON.parse(JSON.stringify(body)), userId } as Parameters<typeof post>[0]),
       titles: () => sql.prepare('SELECT title FROM tasks ORDER BY rowid').pluck().all(),
       idOf: (title: string) => sql.prepare('SELECT id FROM tasks WHERE title = ?').pluck().get(title) as string,
+      rows: () => sql.prepare('SELECT title, project_id AS projectId, due_date AS dueDate, due_time AS dueTime, priority FROM tasks ORDER BY rowid').all(),
       close: () => sql.close(),
     }
   }
@@ -534,9 +538,9 @@ describe('assistant with Nuxt session already loaded', () => {
    * Applies A and B; B's write commits in SQLite but its reply never reaches the tab, which
    * reloads. Returns the reloaded chat with B still in the draft.
    */
-  async function loseSecondReply(endpoint: Awaited<ReturnType<typeof taskEndpoint>>, bId: string) {
+  async function loseSecondReply(endpoint: Awaited<ReturnType<typeof taskEndpoint>>, bId: string, b: Partial<DraftAction> = {}) {
     const chat = await boot()
-    sendTurn.mockResolvedValueOnce(reply({ ...paint, title: 'A' }, { ...paint, id: bId, title: 'B' }))
+    sendTurn.mockResolvedValueOnce(reply({ ...paint, title: 'A' }, { ...paint, id: bId, title: 'B', ...b } as DraftAction))
     await chat.send('Two tasks')
     const written = Promise.withResolvers<void>()
     const response = Promise.withResolvers<void>()
@@ -623,9 +627,9 @@ describe('assistant with Nuxt session already loaded', () => {
       await chat.send('Project and task')
       const written = Promise.withResolvers<void>()
       const response = Promise.withResolvers<void>()
-      counters.addTask.mockImplementation(body => endpoint.post({ ...body, projectId: undefined }))
+      counters.addTask.mockImplementation(body => endpoint.post(body))
       counters.addTask.mockImplementationOnce(async (body) => {
-        await endpoint.post({ ...body, projectId: undefined })
+        await endpoint.post(body)
         written.resolve()
         await response.promise
       })
@@ -635,8 +639,113 @@ describe('assistant with Nuxt session already loaded', () => {
       response.reject(new Error('page unloaded after SQLite commit'))
       await applying
       expect(await restored.apply()).toBe(true)
-      expect(endpoint.titles()).toEqual(['B'])
+      expect(endpoint.rows()).toMatchObject([{ title: 'B', projectId: 'project-1' }])
       expect(counters.updateTask).not.toHaveBeenCalled()
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  // Lists the app holds when the card is first sent / when it is retried after reload.
+  const office = { projectId: 'p-office', dueDate: '2027-01-05', dueTime: '10:00' }
+  async function editedRetry(edit: Partial<DraftAction>, opts: { list?: string[], meanwhile?: (e: Awaited<ReturnType<typeof taskEndpoint>>) => Promise<unknown> } = {}) {
+    const endpoint = await taskEndpoint()
+    counters.projectList.push({ id: 'p-office' }, { id: 'p-home' })
+    const restored = await loseSecondReply(endpoint, 't2', office)
+    counters.projectList.length = 0
+    counters.projectList.push(...(opts.list ?? []).map(id => ({ id })))
+    await opts.meanwhile?.(endpoint)
+    restored.update('t2', edit)
+    return { endpoint, restored }
+  }
+
+  it('saves an edit without moving the task when the projects list is incomplete', async () => {
+    const { endpoint, restored } = await editedRetry({ title: 'B edited', dueDate: '2027-02-01', dueTime: null })
+    try {
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.rows()[1]).toEqual({ title: 'B edited', projectId: 'p-office', dueDate: '2027-02-01', dueTime: null, priority: 'medium' })
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('keeps a project created in the same run when an edit is retried before the list loads', async () => {
+    const endpoint = await taskEndpoint()
+    try {
+      const chat = await boot()
+      sendTurn.mockResolvedValueOnce(reply(project, { ...paint, id: 't2', title: 'B', projectId: project.id }))
+      await chat.send('Project and task')
+      const written = Promise.withResolvers<void>()
+      const response = Promise.withResolvers<void>()
+      counters.addTask.mockImplementation(body => endpoint.post(body))
+      counters.addTask.mockImplementationOnce(async (body) => {
+        await endpoint.post(body)
+        written.resolve()
+        await response.promise
+      })
+      counters.updateTask.mockImplementation((id, data) => endpoint.post({ _action: 'update', id, ...data }))
+      const applying = chat.apply()
+      await written.promise
+      const restored = await boot()
+      response.reject(new Error('page unloaded after SQLite commit'))
+      await applying
+      restored.update('t2', { title: 'B edited' })
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.rows()).toMatchObject([{ title: 'B edited', projectId: 'project-1' }])
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('an edit of one field leaves a later change of another field alone', async () => {
+    const { endpoint, restored } = await editedRetry({ title: 'B edited' }, {
+      list: ['p-office', 'p-home'],
+      meanwhile: e => e.post({ _action: 'update', id: e.idOf('B'), dueDate: '2027-03-03', priority: 'high' }),
+    })
+    try {
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.rows()[1]).toEqual({ title: 'B edited', projectId: 'p-office', dueDate: '2027-03-03', dueTime: '10:00', priority: 'high' })
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('saves a cleared field', async () => {
+    const { endpoint, restored } = await editedRetry({ dueDate: null, dueTime: null }, { list: ['p-office', 'p-home'] })
+    try {
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.rows()[1]).toMatchObject({ title: 'B', dueDate: null, dueTime: null })
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('moves the task when the user picked another project', async () => {
+    const { endpoint, restored } = await editedRetry({ projectId: 'p-home' }, { list: ['p-office', 'p-home'] })
+    try {
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.rows()[1]).toMatchObject({ title: 'B', projectId: 'p-home' })
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('keeps the card and shows an error when the picked project is not in the list', async () => {
+    const { endpoint, restored } = await editedRetry({ projectId: 'p-gone', title: 'B edited' }, { list: ['p-office', 'p-home'] })
+    try {
+      expect(await restored.apply()).toBe(false)
+      expect(restored.error.value).toBe('voice.error_apply')
+      expect(restored.draft.value).toMatchObject([{ id: 't2', projectId: 'p-gone', title: 'B edited' }])
+      expect(endpoint.rows()[1]).toMatchObject({ title: 'B', projectId: 'p-office' })
+      counters.projectList.push({ id: 'p-gone' })
+      expect(await restored.apply()).toBe(true)
+      expect(endpoint.rows()[1]).toMatchObject({ title: 'B edited', projectId: 'p-gone' })
     }
     finally {
       endpoint.close()

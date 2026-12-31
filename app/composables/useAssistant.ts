@@ -527,17 +527,30 @@ export function useAssistant() {
         }
         const task = await tasksStore.add(body, { idempotencyKey: pending?.key })
         // Edited after a send whose reply was lost: the keyed retry returned the task as first
-        // sent, so bring it to the card. An unedited retry leaves it alone, keeping later changes.
+        // sent. Apply only what the user changed on the card since then; every other field may
+        // have been changed on the task meanwhile and stays as it is.
         if (pending?.sent !== undefined && pending.sent !== sent) {
-          await tasksStore.update(task.id, {
-            projectId:   body.projectId,
-            title:       body.title,
-            description: action.description ?? null,
-            priority:    body.priority,
-            dueDate:     action.dueDate ?? null,
-            dueTime:     action.dueTime ?? null,
-            notifyTimes: body.notifyTimes,
-          } as Partial<Task>)
+          const first = JSON.parse(pending.sent) as typeof card
+          const changed = <K extends keyof typeof card>(k: K) => JSON.stringify(card[k]) !== JSON.stringify(first[k])
+          // Same columns a fresh create of the edited card would set: null clears a date, time or
+          // description, [] clears reminders. The server stores them independently, so a cleared
+          // time keeps the reminders exactly as a create with no time would.
+          const data: Record<string, unknown> = {}
+          if (changed('title'))       data.title = card.title
+          if (changed('description')) data.description = card.description
+          if (changed('priority'))    data.priority = card.priority
+          if (changed('dueDate'))     data.dueDate = card.dueDate
+          if (changed('dueTime'))     data.dueTime = card.dueTime
+          if (changed('notifyMins'))  data.notifyTimes = card.notifyMins
+          if (changed('projectId')) {
+            // Only a project the app knows: never fall back to Inbox for one it can't find.
+            const target = card.projectId === null
+              ? projectsStore.inboxId
+              : [...createdProjects.values(), ...projectsStore.items.map(p => p.id)].find(id => id === card.projectId)
+            if (!target) throw new Error(`Project ${card.projectId ?? 'Inbox'} is not loaded`)
+            data.projectId = target
+          }
+          if (Object.keys(data).length) await tasksStore.update(task.id, data as Partial<Task>)
         }
         return
       }
