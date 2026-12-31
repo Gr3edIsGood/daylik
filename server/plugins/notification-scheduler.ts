@@ -75,7 +75,7 @@ function ctxForTz(tz: string | null, cache: Map<string, TzCtx>): TzCtx {
 
 // ── Push send with dead-endpoint cleanup ──────────────────────────────────────
 
-async function sendPush(sub: { endpoint: string; p256dh: string; auth: string }, payload: object) {
+async function sendPush(sub: { endpoint: string; p256dh: string; auth: string }, payload: object): Promise<boolean> {
   try {
     const vapidPublic  = process.env.VAPID_PUBLIC_KEY!
     const vapidPrivate = process.env.VAPID_PRIVATE_KEY!
@@ -84,6 +84,7 @@ async function sendPush(sub: { endpoint: string; p256dh: string; auth: string },
       { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
       JSON.stringify(payload),
     )
+    return true
   }
   catch (err: any) {
     const code = err?.statusCode
@@ -95,7 +96,28 @@ async function sendPush(sub: { endpoint: string; p256dh: string; auth: string },
     else {
       console.warn('[push] send failed:', code, sub.endpoint.slice(-20))
     }
+    return false
   }
+}
+
+// ── Task reminder de-duplication ──────────────────────────────────────────────
+// A reminder matches during a two-minute window, so consecutive ticks both see
+// it. Remember reminders sent (or in flight) per subscription, keyed by the
+// task's due date as well, and forget them once that date leaves the query window.
+// Process memory only: a restart between two ticks can still repeat one reminder.
+
+const sentReminders = new Map<string, string>()  // key → task dueDate
+
+async function sendTaskReminder(
+  sub: { endpoint: string; p256dh: string; auth: string },
+  task: { id: string; dueDate: string | null; dueTime: string | null },
+  minsBefore: number,
+  payload: object,
+) {
+  const key = JSON.stringify([task.id, task.dueDate, task.dueTime, minsBefore, sub.endpoint])
+  if (sentReminders.has(key)) return
+  sentReminders.set(key, task.dueDate!)
+  if (!await sendPush(sub, payload)) sentReminders.delete(key)
 }
 
 // ── Tick ──────────────────────────────────────────────────────────────────────
@@ -143,6 +165,9 @@ async function tick() {
     d.setDate(d.getDate() + off)
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
   })
+  for (const [key, dueDate] of sentReminders) {
+    if (!dateWindow.includes(dueDate)) sentReminders.delete(key)
+  }
 
   const windowTasks = db.select().from(tasks)
     .where(and(isNotNull(tasks.dueTime), inArray(tasks.dueDate, dateWindow)))
@@ -169,7 +194,7 @@ async function tick() {
         for (const minsBefore of taskNotifyMins) {
           // Allow ±1 min window to handle scheduler timing drift
           if (diff >= minsBefore - 1 && diff <= minsBefore) {
-            await sendPush(sub, {
+            await sendTaskReminder(sub, task, minsBefore, {
               title: task.title,
               body:  `Due in ${minsBefore < 60 ? `${minsBefore} min` : `${minsBefore / 60} hr`}`,
               tag:   `task-${task.id}-${minsBefore}`,
@@ -182,7 +207,7 @@ async function tick() {
         // Legacy style: subscription-level default
         const minsBefore = sub.taskNotifyMinsBefore
         if (diff >= minsBefore - 1 && diff <= minsBefore) {
-          await sendPush(sub, {
+          await sendTaskReminder(sub, task, minsBefore, {
             title: task.title,
             body:  `Due in ${minsBefore} min`,
             tag:   `task-${task.id}`,

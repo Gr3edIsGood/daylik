@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateVAPIDKeys } from 'web-push'
+import { eq, ne } from 'drizzle-orm'
 
 // server/db opens <cwd>/.data/daylik.db on import, so the server modules are
 // loaded after the chdir into a temporary directory.
@@ -35,6 +36,9 @@ device.generateKeys()
 const authSecret = randomBytes(16)
 const vapid = generateVAPIDKeys()
 const sent: Array<{ title: string; body: string; tag: string }> = []
+// Endpoint paths that received a push, and paths whose next push gets a 500.
+const deliveredTo: string[] = []
+const failOnce = new Set<string>()
 let pushService: Server
 
 /** RFC 8291 aes128gcm, as the browser decrypts a push message. */
@@ -57,6 +61,7 @@ function decrypt(body: Buffer): string {
 const OWNER = randomUUID()
 const MEMBER = randomUUID()
 const PROJECT = randomUUID()
+const SUBSCRIPTION = randomUUID()
 const now = new Date().toISOString()
 
 beforeAll(async () => {
@@ -69,16 +74,15 @@ beforeAll(async () => {
     id: randomUUID(), projectId: PROJECT, ownerUserId: OWNER, sharedWithUserId: MEMBER,
     permission: 'edit', token: randomUUID(), status: 'accepted', createdAt: now,
   }).run()
-  db.insert(schema.pushSubscriptions).values({
-    id: randomUUID(), userId: OWNER, endpoint: `https://push.example/${randomUUID()}`,
-    p256dh: device.getPublicKey('base64url'), auth: authSecret.toString('base64url'), createdAt: now,
-  }).run()
+  addSubscription(SUBSCRIPTION)
 
   pushService = createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
+      if (failOnce.delete(req.url!)) return res.writeHead(500).end()
       sent.push(JSON.parse(decrypt(Buffer.concat(chunks))))
+      deliveredTo.push(req.url!)
       res.writeHead(201).end()
     })
   })
@@ -98,6 +102,12 @@ afterAll(async () => {
 
 beforeEach(() => {
   sent.length = 0
+  deliveredTo.length = 0
+  failOnce.clear()
+  db.delete(schema.tasks).run()
+  db.delete(schema.routines).run()
+  db.delete(schema.pushSubscriptions).where(ne(schema.pushSubscriptions.id, SUBSCRIPTION)).run()
+  db.update(schema.pushSubscriptions).set({ taskNotifyMinsBefore: null }).run()
   vi.stubEnv('VAPID_PUBLIC_KEY', vapid.publicKey)
   vi.stubEnv('VAPID_PRIVATE_KEY', vapid.privateKey)
   const { port } = pushService.address() as AddressInfo
@@ -109,11 +119,140 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+/** A subscription of the owner's device; returns its endpoint path. */
+function addSubscription(id = randomUUID()) {
+  const path = `/${id}`
+  db.insert(schema.pushSubscriptions).values({
+    id, userId: OWNER, endpoint: `https://push.example${path}`,
+    p256dh: device.getPublicKey('base64url'), auth: authSecret.toString('base64url'), createdAt: now,
+  }).run()
+  return path
+}
+
+function startScheduler() {
+  vi.stubEnv('NODE_ENV', 'production')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 5, 1, 11, 59, 30))
+  let runTick!: () => Promise<void>
+  vi.spyOn(globalThis, 'setInterval').mockImplementation(((handler: typeof runTick) => {
+    runTick = handler
+    return 0
+  }) as never)
+  ;(notificationScheduler as unknown as () => void)()
+  return async (minute: number) => {
+    vi.setSystemTime(new Date(2026, 5, 1, 12, minute, 30))
+    await runTick()
+  }
+}
+
+function addReminder(notifyTimes: string | null = '[2]') {
+  const id = randomUUID()
+  db.insert(schema.tasks).values({
+    id, userId: OWNER, projectId: PROJECT, title: 'Send invoice',
+    dueDate: '2026-06-01', dueTime: '12:02', notifyTimes, createdAt: now, updatedAt: now,
+  }).run()
+  return id
+}
+
 describe('web push', () => {
   it('tells the project owner when a member adds a task', async () => {
     await tasksPost({ userId: MEMBER, body: { title: 'Buy milk', projectId: PROJECT } } as never)
 
     await vi.waitFor(() => expect(sent).toEqual([{ title: 'Home', body: 'Member added "Buy milk"', tag: 'shared-task', url: '/' }]))
+  })
+
+  it('delivers a task reminder only once across two eligible ticks', async () => {
+    const tick = startScheduler()
+    const id = addReminder()
+
+    await tick(0)
+    await tick(1)
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-2`])
+  })
+
+  it('still reminds when the tick of the first eligible minute is missed', async () => {
+    const tick = startScheduler()
+    const id = addReminder()
+
+    await tick(1)
+    await tick(2)
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-2`])
+  })
+
+  it('retries a reminder on the next tick after the push service fails', async () => {
+    const tick = startScheduler()
+    const id = addReminder()
+    failOnce.add(`/${SUBSCRIPTION}`)
+
+    await tick(0)
+    expect(sent).toEqual([])
+    await tick(1)
+    await tick(2)
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-2`])
+  })
+
+  it('retries only the subscription whose push failed', async () => {
+    const tick = startScheduler()
+    addReminder()
+    const phone = addSubscription()
+    failOnce.add(phone)
+
+    await tick(0)
+    await tick(1)
+
+    expect(deliveredTo).toEqual([`/${SUBSCRIPTION}`, phone])
+  })
+
+  it('sends each of several reminders of one task once', async () => {
+    const tick = startScheduler()
+    const id = addReminder('[2, 1]')
+
+    await tick(0)
+    await tick(1)
+    await tick(2)
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-2`, `task-${id}-1`])
+  })
+
+  it('reminds again after the task is rescheduled', async () => {
+    const tick = startScheduler()
+    const id = addReminder()
+
+    await tick(0)
+    db.update(schema.tasks).set({ dueTime: '12:05' }).where(eq(schema.tasks.id, id)).run()
+    await tick(3)
+    await tick(4)
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-2`, `task-${id}-2`])
+  })
+
+  it('sends the subscription-level default reminder once, even if the task gains the same reminder', async () => {
+    const tick = startScheduler()
+    db.update(schema.pushSubscriptions).set({ taskNotifyMinsBefore: 2 }).run()
+    const id = addReminder(null)
+
+    await tick(0)
+    db.update(schema.tasks).set({ notifyTimes: '[2]' }).where(eq(schema.tasks.id, id)).run()
+    await tick(1)
+
+    expect(sent).toEqual([{ title: 'Send invoice', body: 'Due in 2 min', tag: `task-${id}`, url: '/projects' }])
+  })
+
+  it('reminds about a routine once at its time', async () => {
+    const tick = startScheduler()
+    db.insert(schema.routines).values({
+      id: randomUUID(), userId: OWNER, title: 'Stretch',
+      repeatDays: '["mon","tue","wed","thu","fri","sat","sun"]', notifyTimes: '["12:00"]',
+      createdAt: now, updatedAt: now,
+    }).run()
+
+    await tick(0)
+    await tick(1)
+
+    expect(sent.map(push => push.title)).toEqual(['Stretch'])
   })
 
   it('reminds about a task before it is due', async () => {
