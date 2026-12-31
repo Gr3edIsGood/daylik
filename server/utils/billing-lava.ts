@@ -25,7 +25,6 @@ export const LavaObjectSchema = z.object({
   subscriptionId: lavaId.optional(),
   firstPaymentIntentId: lavaId.optional(),
   paymentIntentId: lavaId.optional(),
-  renewalId: lavaId.optional(),
   createdAt: lavaTime.optional(),
   processedAt: lavaTime.optional(),
   nextChargeAt: lavaTime.optional(),
@@ -35,6 +34,7 @@ export const LavaObjectSchema = z.object({
   amount: z.object({ currency: z.string().max(8), total: z.number().nonnegative() }).optional(),
   buyer: z.object({ email: z.string().max(320).optional() }).optional(),
   product: z.object({ offer: z.object({ id: lavaId }).optional() }).optional(),
+  attempts: z.object({ data: z.array(z.object({ id: lavaId })).optional() }).optional(),
 })
 export type LavaObject = z.infer<typeof LavaObjectSchema>
 
@@ -110,6 +110,21 @@ export async function getLavaPaymentIntent(id: string): Promise<LavaObject> {
 export async function getLavaSubscription(id: string): Promise<LavaObject> {
   const response = await lavaRequest(subscriptionPath(id))
   return LavaObjectSchema.parse(await response.json())
+}
+
+const LavaRenewalsPageSchema = z.object({ data: z.array(LavaObjectSchema), hasMore: z.boolean().optional() })
+
+/** Paid renewals of a subscription with their charge attempts (GET /api/v1/renewals), newest first. */
+export async function listLavaRenewals(subscriptionId: string): Promise<LavaObject[]> {
+  const renewals: LavaObject[] = []
+  for (let after: string | undefined; ;) {
+    const query = new URLSearchParams({ subscriptionId, status: 'COMPLETED', limit: '100', expand: 'attempts' })
+    if (after) query.set('startingAfter', after)
+    const page = LavaRenewalsPageSchema.parse(await (await lavaRequest(`/api/v1/renewals?${query}`)).json())
+    renewals.push(...page.data)
+    if (!page.hasMore || !page.data.length) return renewals
+    after = page.data.at(-1)!.id
+  }
 }
 
 /** Stops renewals; the buyer keeps access until the end of the paid period. */

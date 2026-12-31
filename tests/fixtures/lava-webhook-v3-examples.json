@@ -1,0 +1,336 @@
+{
+  "payment_success": {
+    "version": 3,
+    "eventId": "6a1f0c9e-2b7d-4c3e-9f10-8d2e5b7a4c11",
+    "eventType": "payment.success",
+    "createdAt": "2026-11-27T10:15:02Z",
+    "data": {
+      "object": {
+        "id": "7ea82675-4ded-4133-95a7-a6efbaf165cc",
+        "type": "ONE_TIME",
+        "status": "COMPLETED",
+        "source": "SITE",
+        "createdAt": "2026-11-27T10:14:31Z",
+        "processedAt": "2026-11-27T10:15:01Z",
+        "amount": {
+          "currency": "RUB",
+          "original": 2000,
+          "discount": 200,
+          "total": 1800,
+          "fee": 180,
+          "net": 1620,
+          "feePayer": "AUTHOR"
+        },
+        "promoCode": {
+          "id": "3f5a7c91-2b4d-4e6f-8a01-c3d5e7f9a1b2",
+          "code": "WINTER10",
+          "discountType": "PERCENT",
+          "discountPercent": 10
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "id": "d31384b8-e412-4be5-a2ec-297ae6666c8f",
+          "type": "COURSE",
+          "name": "Photography course",
+          "offer": {
+            "id": "4f6a8c0e-2d4b-4a6c-8e0f-1a3c5e7b9d2f",
+            "name": "Basic"
+          }
+        },
+        "paymentData": {
+          "method": "CARD",
+          "card": {
+            "last4": "4242"
+          }
+        },
+        "utm": {
+          "source": "google",
+          "medium": "cpc",
+          "campaign": "winter"
+        }
+      }
+    }
+  },
+  "payment_failed": {
+    "version": 3,
+    "eventId": "0b9d4f62-8a1e-4c77-b5d3-2e6f7a8c9d10",
+    "eventType": "payment.failed",
+    "createdAt": "2026-11-27T10:17:40Z",
+    "data": {
+      "object": {
+        "id": "8fb93786-5eef-4244-a6fa-b7fb165cc123",
+        "type": "ONE_TIME",
+        "status": "FAILED",
+        "source": "WIDGET",
+        "createdAt": "2026-11-27T10:16:55Z",
+        "processedAt": "2026-11-27T10:17:39Z",
+        "amount": {
+          "currency": "RUB",
+          "total": 1990,
+          "feePayer": "AUTHOR"
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "id": "d31384b8-e412-4be5-a2ec-297ae6666c8f",
+          "type": "COURSE",
+          "name": "Photography course",
+          "offer": {
+            "id": "4f6a8c0e-2d4b-4a6c-8e0f-1a3c5e7b9d2f",
+            "name": "Basic"
+          }
+        },
+        "paymentData": {
+          "method": "CARD",
+          "card": {
+            "last4": "4242"
+          }
+        },
+        "failure": {
+          "code": "ERROR_011",
+          "message": "Declined by Antifraud"
+        }
+      }
+    }
+  },
+  "subscription_recurring_payment_success": {
+    "version": 3,
+    "eventId": "3c5e7a91-1d2f-4b6a-8c0e-9f1a2b3c4d5e",
+    "eventType": "subscription.recurring.payment.success",
+    "createdAt": "2026-12-27T17:00:05Z",
+    "data": {
+      "object": {
+        "id": "a4e1c2d3-5b6f-4789-90ab-cdef01234567",
+        "subscriptionId": "2b7c4e19-8d3a-4f6b-9e21-5a0c7d3f8e64",
+        "status": "COMPLETED",
+        "source": "TG_BOT",
+        "createdAt": "2026-12-27T09:00:00Z",
+        "processedAt": "2026-12-27T17:00:04Z",
+        "amount": {
+          "currency": "RUB",
+          "total": 990,
+          "fee": 99,
+          "net": 891,
+          "feePayer": "AUTHOR"
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "id": "5b0c9f1e-3a2d-4e8f-9c7b-6a5d4e3f2a1b",
+          "type": "SUBSCRIPTION",
+          "name": "Private club",
+          "offer": {
+            "id": "6b8d0f2a-4c6e-4b8d-9f1a-3c5e7a9b1d4f",
+            "name": "Month"
+          }
+        },
+        "paymentData": {
+          "method": "CARD",
+          "card": {
+            "last4": "4242"
+          }
+        },
+        "attempts": {
+          "count": 2,
+          "max": 3
+        }
+      }
+    }
+  },
+  "subscription_recurring_payment_failed": {
+    "version": 3,
+    "eventId": "9e8d7c6b-5a49-4382-8170-6f5e4d3c2b1a",
+    "eventType": "subscription.recurring.payment.failed",
+    "createdAt": "2027-01-28T09:00:07Z",
+    "data": {
+      "object": {
+        "id": "b5f2d3e4-6c7a-489b-a0bc-def012345678",
+        "subscriptionId": "2b7c4e19-8d3a-4f6b-9e21-5a0c7d3f8e64",
+        "status": "FAILED",
+        "source": "TG_BOT",
+        "createdAt": "2027-01-27T09:00:00Z",
+        "processedAt": "2027-01-28T09:00:06Z",
+        "amount": {
+          "currency": "RUB",
+          "total": 990,
+          "feePayer": "AUTHOR"
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "id": "5b0c9f1e-3a2d-4e8f-9c7b-6a5d4e3f2a1b",
+          "type": "SUBSCRIPTION",
+          "name": "Private club",
+          "offer": {
+            "id": "6b8d0f2a-4c6e-4b8d-9f1a-3c5e7a9b1d4f",
+            "name": "Month"
+          }
+        },
+        "attempts": {
+          "count": 3,
+          "max": 3
+        },
+        "failure": {
+          "code": "ERROR_028",
+          "message": "Insufficient Funds"
+        }
+      }
+    }
+  },
+  "subscription_cancelled": {
+    "version": 3,
+    "eventId": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+    "eventType": "subscription.cancelled",
+    "createdAt": "2026-12-10T14:22:31Z",
+    "data": {
+      "object": {
+        "id": "2b7c4e19-8d3a-4f6b-9e21-5a0c7d3f8e64",
+        "firstPaymentIntentId": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+        "status": "ACTIVE",
+        "source": "TG_BOT",
+        "createdAt": "2026-11-27T09:00:04Z",
+        "period": "MONTHLY",
+        "amount": {
+          "currency": "RUB",
+          "total": 990
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "id": "5b0c9f1e-3a2d-4e8f-9c7b-6a5d4e3f2a1b",
+          "type": "SUBSCRIPTION",
+          "name": "Private club",
+          "offer": {
+            "id": "6b8d0f2a-4c6e-4b8d-9f1a-3c5e7a9b1d4f",
+            "name": "Month"
+          }
+        },
+        "promoCode": {
+          "id": "3f5a7c91-2b4d-4e6f-8a01-c3d5e7f9a1b2",
+          "code": "WINTER10",
+          "discountType": "PERCENT",
+          "discountPercent": 10
+        },
+        "cancelledAt": "2026-12-10T14:22:31Z",
+        "accessEndsAt": "2026-12-27T09:00:00Z"
+      }
+    }
+  },
+  "subscription_expired": {
+    "version": 3,
+    "eventId": "e7f8a9b0-c1d2-4e3f-8a4b-5c6d7e8f9a0b",
+    "eventType": "subscription.expired",
+    "createdAt": "2026-12-27T09:05:12Z",
+    "data": {
+      "object": {
+        "id": "2b7c4e19-8d3a-4f6b-9e21-5a0c7d3f8e64",
+        "firstPaymentIntentId": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+        "status": "CANCELLED",
+        "source": "TG_BOT",
+        "createdAt": "2026-11-27T09:00:04Z",
+        "period": "MONTHLY",
+        "amount": {
+          "currency": "RUB",
+          "total": 990
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "id": "5b0c9f1e-3a2d-4e8f-9c7b-6a5d4e3f2a1b",
+          "type": "SUBSCRIPTION",
+          "name": "Private club",
+          "offer": {
+            "id": "6b8d0f2a-4c6e-4b8d-9f1a-3c5e7a9b1d4f",
+            "name": "Month"
+          }
+        },
+        "cancelledAt": "2026-12-10T14:22:31Z",
+        "accessEndsAt": "2026-12-27T09:05:10Z",
+        "terminatedAt": "2026-12-27T09:05:10Z"
+      }
+    }
+  },
+  "refund_success": {
+    "version": 3,
+    "eventId": "d4e5f6a7-b8c9-4d0e-9f1a-2b3c4d5e6f70",
+    "eventType": "refund.success",
+    "createdAt": "2026-11-28T08:00:00Z",
+    "data": {
+      "object": {
+        "id": "e5f6a7b8-c9d0-4e1f-8a2b-3c4d5e6f7081",
+        "paymentIntentId": "7ea82675-4ded-4133-95a7-a6efbaf165cc",
+        "source": "SITE",
+        "type": "FULL",
+        "initiator": "CREATOR",
+        "createdAt": "2026-11-28T07:59:58Z",
+        "amount": {
+          "currency": "RUB",
+          "total": 1800
+        },
+        "balanceImpact": {
+          "currency": "RUB",
+          "debitedAmount": 1620
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "id": "d31384b8-e412-4be5-a2ec-297ae6666c8f",
+          "type": "COURSE",
+          "name": "Photography course",
+          "offer": {
+            "id": "4f6a8c0e-2d4b-4a6c-8e0f-1a3c5e7b9d2f",
+            "name": "Basic"
+          }
+        },
+        "subscriptionCancelled": false
+      }
+    }
+  },
+  "chargeback_initiated": {
+    "version": 3,
+    "eventId": "f6a7b8c9-d0e1-4f2a-9b3c-4d5e6f708192",
+    "eventType": "chargeback.initiated",
+    "createdAt": "2026-11-29T12:30:00Z",
+    "data": {
+      "object": {
+        "id": "a7b8c9d0-e1f2-4a3b-8c4d-5e6f708192a3",
+        "paymentIntentId": "7ea82675-4ded-4133-95a7-a6efbaf165cc",
+        "source": "SITE",
+        "disputeDate": "2026-11-29",
+        "reason": {
+          "description": "Cardholder does not recognize the transaction"
+        },
+        "amount": {
+          "currency": "RUB",
+          "total": 1800
+        },
+        "balanceImpact": {
+          "currency": "RUB",
+          "debitedAmount": 1800,
+          "providerFee": 15
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "id": "d31384b8-e412-4be5-a2ec-297ae6666c8f",
+          "type": "COURSE",
+          "name": "Photography course",
+          "offer": {
+            "id": "4f6a8c0e-2d4b-4a6c-8e0f-1a3c5e7b9d2f",
+            "name": "Basic"
+          }
+        },
+        "subscriptionCancelled": false
+      }
+    }
+  }
+}

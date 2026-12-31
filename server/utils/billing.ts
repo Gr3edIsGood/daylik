@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, or } from 'drizzle-orm'
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, notInArray, or } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../db/index'
 import { billingEvents, payments, pushSubscriptions, subscriptions } from '../db/schema'
@@ -20,6 +20,7 @@ import {
   getLavaPaymentIntent,
   getLavaSubscription,
   LavaEventSchema,
+  listLavaRenewals,
   LavaResponseError,
   verifyLavaSignature,
   type LavaObject,
@@ -30,12 +31,14 @@ import {
  * and reconciliation. Access itself is decided in entitlements.ts from the
  * subscriptions table this module maintains.
  *
- * Webhooks are at-least-once and unordered. Every change is keyed by the
- * provider's event time: the newest event decides the subscription status
- * (only a revocation is final), an event older than the newest applied one
- * never rolls a status or the paid period back, the paid period only grows,
- * and a payment status only moves up its own ranking. Applying the same
- * events in any order, any number of times, ends in the same state.
+ * Webhooks are at-least-once and unordered. Provider events are keyed by
+ * their event time: the newest decides the subscription status and an older
+ * one never rolls the status or the period back; a payment status only moves
+ * up its own ranking. Once a payment of a subscription is fully refunded or
+ * charged back, its access is recomputed from the set of its payments and
+ * whether it ended (`applyRevocations`), so a refund can shorten the period.
+ * Applying the same events in any order, any number of times, ends in the
+ * same state.
  */
 
 /** Payment links live 24 h in RUB and 15 min in USD; while a link is open no second invoice is created. */
@@ -64,7 +67,8 @@ export class BillingRequestError extends Error {
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 const SUBSCRIPTION_RANK: Record<SubscriptionStatus, number> = { active: 0, cancelled: 1, expired: 2, revoked: 3 }
-const PAYMENT_RANK: Record<PaymentStatus, number> = { pending: 0, expired: 1, failed: 1, succeeded: 2, refunded: 3, chargeback: 3 }
+// A chargeback after a refund still voids the whole subscription.
+const PAYMENT_RANK: Record<PaymentStatus, number> = { pending: 0, expired: 1, failed: 1, succeeded: 2, refunded: 3, chargeback: 4 }
 
 /** One month later on the same day, clamped to the end of a shorter month. */
 export function addBillingMonth(ms: number): number {
@@ -240,6 +244,8 @@ function recordPayment(tx: Tx, change: PaymentChange) {
   const status = PAYMENT_RANK[change.status] > PAYMENT_RANK[row.status as PaymentStatus] ? change.status : row.status
   return tx.update(payments).set({
     status,
+    // A refund or chargeback that arrived first recorded its payment as external.
+    kind: row.kind === 'external' ? change.kind : row.kind,
     userId: row.userId ?? change.userId ?? null,
     providerSubscriptionId: row.providerSubscriptionId ?? change.subscriptionId ?? null,
     currency: row.currency ?? object?.amount?.currency ?? null,
@@ -259,32 +265,24 @@ interface SubscriptionChange {
   cancelledAt?: number
   endedAt?: number
   at: number
-  /**
-   * Applies a revocation even if a newer event was already applied: a full
-   * refund or chargeback of the payment for the current period voids it, so
-   * a cancellation delivered first must not keep that period open.
-   */
-  force?: boolean
 }
 
-/** Applies a subscription change, then the full refunds of its payments. */
+/** Applies a subscription change, then the refunds and chargebacks of its payments. */
 function applySubscriptionChange(tx: Tx, id: string, change: SubscriptionChange) {
   advanceSubscription(tx, id, change)
-  applyRefunds(tx, id)
+  applyRevocations(tx, id)
 }
 
 /**
- * Inserts or advances a subscription. Deliveries arrive out of order and more
- * than once, so the newest event decides the status — a renewal paid after a
- * failure was applied revives access — with two exceptions: an event older
- * than the newest applied one (`lastEventAt`) only fills owner details and
- * never rolls the status or the paid period back (unless `force` revokes it),
- * and a revocation stays final. The paid period only grows.
+ * Inserts or advances a subscription from provider events. Deliveries arrive
+ * out of order and more than once, so the newest event decides the status — a
+ * renewal paid after a failure was applied revives access — and an event older
+ * than the newest applied one (`lastEventAt`) only fills owner details. Here
+ * the period only grows; `applyRevocations` may then shorten it.
  */
 function advanceSubscription(tx: Tx, id: string, change: SubscriptionChange) {
   const now = Date.now()
   const row = tx.select().from(subscriptions).where(eq(subscriptions.id, id)).get()
-  const ended = (status: SubscriptionStatus) => SUBSCRIPTION_RANK[status] >= SUBSCRIPTION_RANK.expired
   if (!row) {
     tx.insert(subscriptions).values({
       id,
@@ -293,7 +291,7 @@ function advanceSubscription(tx: Tx, id: string, change: SubscriptionChange) {
       currency: change.currency ?? null,
       periodEndsAt: change.periodEndsAt ?? change.at,
       cancelledAt: change.cancelledAt ?? (change.status === 'cancelled' ? change.at : null),
-      endedAt: ended(change.status) ? change.endedAt ?? change.at : null,
+      endedAt: change.status === 'expired' ? change.endedAt ?? change.at : null,
       lastEventAt: change.at,
       createdAt: now,
       updatedAt: now,
@@ -301,21 +299,20 @@ function advanceSubscription(tx: Tx, id: string, change: SubscriptionChange) {
     return
   }
   // Deliveries arrive out of order: an event older than the newest applied one
-  // may only fill owner details, never roll the status or the period back.
-  if (change.at < (row.lastEventAt ?? 0) && !(change.force && change.status === 'revoked')) {
-    if (change.userId && !row.userId) {
-      tx.update(subscriptions).set({ userId: change.userId }).where(and(
-        eq(subscriptions.id, id),
-        isNull(subscriptions.userId),
-      )).run()
-    }
+  // may only fill owner details and record that the subscription was cancelled
+  // or ended, never roll the status or the period back.
+  if (change.at < (row.lastEventAt ?? 0)) {
+    tx.update(subscriptions).set({
+      userId: row.userId ?? change.userId ?? null,
+      cancelledAt: row.cancelledAt ?? (change.cancelledAt ?? (change.status === 'cancelled' ? change.at : null)),
+      endedAt: row.endedAt ?? (change.status === 'expired' ? change.endedAt ?? change.at : null),
+    }).where(eq(subscriptions.id, id)).run()
     return
   }
-  // A newer payment revives access (a failed renewal delivered before the
-  // renewal that paid for the next period must not win); only a revocation stays final.
+  // A newer payment revives access: a failed renewal delivered before the
+  // renewal that paid for the next period must not win.
   const current = row.status as SubscriptionStatus
-  const status = change.force && change.status === 'revoked' ? 'revoked'
-    : change.at > (row.lastEventAt ?? 0) && current !== 'revoked'
+  const status = change.at > (row.lastEventAt ?? 0)
     ? change.status
     // Same provider timestamp: deterministic tie-break by severity.
     : SUBSCRIPTION_RANK[change.status] > SUBSCRIPTION_RANK[current] ? change.status : current
@@ -326,69 +323,51 @@ function advanceSubscription(tx: Tx, id: string, change: SubscriptionChange) {
     periodEndsAt: Math.max(row.periodEndsAt, change.periodEndsAt ?? 0),
     lastEventAt: Math.max(row.lastEventAt ?? 0, change.at),
     cancelledAt: row.cancelledAt ?? (change.cancelledAt ?? (status === 'cancelled' ? change.at : null)),
-    endedAt: row.endedAt ?? (ended(status) ? change.endedAt ?? change.at : null),
+    endedAt: row.endedAt ?? (status === 'expired' ? change.endedAt ?? change.at : null),
     updatedAt: now,
   }).where(eq(subscriptions.id, id)).run()
 }
 
 /**
- * Whether a payment paid at `paidAt` bought the subscription's current period:
- * no other payment of the subscription succeeded later. Revoking it voids the
- * access that period gives, whatever order the events arrive in.
+ * Access of a subscription with a refunded or charged-back payment, derived
+ * from the set of its payments and whether it ended, never from delivery order:
+ * - a chargeback of any payment revokes the whole subscription;
+ * - otherwise access lasts until the latest period end among paid, unrefunded
+ *   payments: `active` (renewal grace applies) while the subscription renews,
+ *   `cancelled` (no grace) once it was cancelled or ended at the provider;
+ * - with no paid payment left the subscription is revoked.
+ * Without refunds or chargebacks the provider events alone decide.
  */
-function isCurrentPayment(tx: Tx, subscriptionId: string, paymentRowId: string, paidAt: number): boolean {
-  return !tx.select({ id: payments.id }).from(payments).where(and(
-    eq(payments.providerSubscriptionId, subscriptionId),
-    eq(payments.status, 'succeeded'),
-    gt(payments.lastEventAt, paidAt),
-    ne(payments.id, paymentRowId),
-  )).get()
-}
-
-/**
- * A full refund voids only the period its payment paid for. Once a payment of
- * the subscription is fully refunded, access lasts until the latest period end
- * among its paid, unrefunded payments (plus the renewal grace while active);
- * with none left, the subscription is revoked. Derived from the set of
- * payments alone, so delivery order does not change it. A period the provider
- * confirmed beyond every recorded payment (a renewal whose webhook was lost,
- * found by reconciliation) is kept. A chargeback's revocation stays final and
- * is left alone.
- */
-function applyRefunds(tx: Tx, id: string) {
+function applyRevocations(tx: Tx, id: string) {
   const rows = tx.select({ status: payments.status, periodEndsAt: payments.periodEndsAt }).from(payments).where(and(
     eq(payments.providerSubscriptionId, id),
     inArray(payments.status, ['succeeded', 'refunded', 'chargeback']),
   )).all()
-  if (!rows.some(r => r.status === 'refunded') || rows.some(r => r.status === 'chargeback')) return
+  if (!rows.some(r => r.status !== 'succeeded')) return
   const row = tx.select().from(subscriptions).where(eq(subscriptions.id, id)).get()
   if (!row) return
+  const now = Date.now()
+  if (rows.some(r => r.status === 'chargeback')) {
+    tx.update(subscriptions).set({ status: 'revoked', endedAt: row.endedAt ?? now, updatedAt: now })
+      .where(eq(subscriptions.id, id)).run()
+    return
+  }
   const paid = rows.filter(r => r.status === 'succeeded')
   if (paid.some(r => r.periodEndsAt == null)) {
     // Recorded before payments kept their period: the subscription keeps its own.
     console.warn(`[billing] subscription ${id} has a paid payment without a recorded period; refund not applied to access`)
     return
   }
-  const now = Date.now()
-  if (!paid.length) {
-    tx.update(subscriptions).set({ status: 'revoked', endedAt: row.endedAt ?? now, updatedAt: now })
-      .where(eq(subscriptions.id, id)).run()
-    return
-  }
-  const end = Math.max(...paid.map(r => r.periodEndsAt!))
-  const recorded = Math.max(...rows.map(r => r.periodEndsAt ?? 0))
+  const end = paid.length ? Math.max(...paid.map(r => r.periodEndsAt!)) : null
+  // Cancelled or ended during the latest paid period; a failed renewal before
+  // a later paid one does not count.
+  const start = end === null ? 0 : new Date(end).setUTCMonth(new Date(end).getUTCMonth() - 1)
+  const ended = Math.max(row.cancelledAt ?? 0, row.endedAt ?? 0) >= start
   tx.update(subscriptions).set({
-    status: row.status === 'revoked' ? (row.cancelledAt != null ? 'cancelled' : 'active') : row.status,
-    periodEndsAt: row.periodEndsAt > recorded ? row.periodEndsAt : end,
+    status: end === null ? 'revoked' : !ended ? 'active' : end > now ? 'cancelled' : 'expired',
+    periodEndsAt: end ?? row.periodEndsAt,
     updatedAt: now,
   }).where(eq(subscriptions.id, id)).run()
-}
-
-/** Chargeback recorded before the payment it voids: applied once the payment arrives. */
-function revokeLatePayment(tx: Tx, subscriptionId: string, payment: { id: string }, at: number) {
-  applySubscriptionChange(tx, subscriptionId, {
-    status: 'revoked', at, force: isCurrentPayment(tx, subscriptionId, payment.id, at),
-  })
 }
 
 /**
@@ -424,7 +403,6 @@ function applyFirstPayment(tx: Tx, object: LavaObject, at: number, succeeded: bo
     tx.update(payments).set({ userId: payment.userId })
       .where(and(eq(payments.providerSubscriptionId, object.subscriptionId), isNull(payments.userId))).run()
   }
-  if (payment.status === 'chargeback') revokeLatePayment(tx, object.subscriptionId, payment, at)
   return ownerless ? object.id : undefined
 }
 
@@ -463,7 +441,6 @@ function applyRenewal(tx: Tx, object: LavaObject, at: number, succeeded: boolean
     periodEndsAt: payment.periodEndsAt!,
     at,
   })
-  if (payment.status === 'chargeback') revokeLatePayment(tx, subscriptionId, payment, at)
   if (payment.userId || previous === 'succeeded' || payment.status !== 'succeeded') return
   // Only once the first payment is known to be ownerless: a Daylik checkout's
   // renewal may arrive before its first payment and must not look ownerless.
@@ -508,38 +485,20 @@ function applySubscriptionObject(
   // future accessEndsAt even if the provider labels the snapshot CANCELLED.
   if (cancelled) {
     applySubscriptionChange(tx, id, { ...base, status: 'cancelled', periodEndsAt: object.accessEndsAt })
-    return
   }
-  // Active and renewing. A next charge beyond the grace period means a renewal
-  // whose webhook never arrived; a nearer one is a retry of the current period.
-  const row = tx.select({ periodEndsAt: subscriptions.periodEndsAt }).from(subscriptions)
-    .where(eq(subscriptions.id, id)).get()
-  if (row && object.nextChargeAt && object.nextChargeAt > row.periodEndsAt + PLUS_LIMITS.renewalGraceMs) {
-    applySubscriptionChange(tx, id, { ...base, status: 'active', periodEndsAt: object.nextChargeAt })
-  }
+  // Active and renewing: renewals whose webhook never arrived are recorded by
+  // reconciliation from GET /api/v1/renewals, with their own period.
 }
 
 /**
- * Full refund or chargeback: the payment and the access it bought are
- * revoked. A full refund voids only the period it paid for (`applyRefunds`).
+ * Full refund or chargeback of a payment (paymentIntentId: the first payment
+ * or a renewal). An unknown payment is kept, so its success arriving later
+ * stays revoked; `applyRevocations` derives the subscription's access.
  */
-function revokePayment(tx: Tx, object: LavaObject, at: number, status: 'refunded' | 'chargeback') {
-  const providerPaymentId = object.paymentIntentId ?? object.renewalId
-  if (!providerPaymentId) return
-  const before = tx.select({ status: payments.status, lastEventAt: payments.lastEventAt }).from(payments)
-    .where(eq(payments.providerPaymentId, providerPaymentId)).get()
-  // Unknown payments are kept, so a payment.success arriving later stays revoked.
-  const payment = recordPayment(tx, { providerPaymentId, kind: 'external', status, subscriptionId: object.subscriptionId, at })
-  const subscriptionId = object.subscriptionId ?? payment.providerSubscriptionId
-  if (!subscriptionId) return
-  if (status === 'refunded') {
-    applyRefunds(tx, subscriptionId)
-    return
-  }
-  // The time the payment succeeded; only a paid payment can void a period.
-  const paidAt = before?.status === 'succeeded' ? before.lastEventAt : null
-  const force = paidAt != null && isCurrentPayment(tx, subscriptionId, payment.id, paidAt)
-  applySubscriptionChange(tx, subscriptionId, { status: 'revoked', endedAt: at, at, force })
+function revokePayment(tx: Tx, object: LavaObject, status: 'refunded' | 'chargeback', at: number) {
+  if (!object.paymentIntentId) return
+  const payment = recordPayment(tx, { providerPaymentId: object.paymentIntentId, kind: 'external', status, subscriptionId: object.subscriptionId, at })
+  if (payment.providerSubscriptionId) applyRevocations(tx, payment.providerSubscriptionId)
 }
 
 /** Applies one event; returns the provider id of a new payment without a Daylik owner. */
@@ -559,9 +518,9 @@ function applyEvent(tx: Tx, type: string, object: LavaObject, at: number): strin
       return
     case 'refund.success':
       // A partial refund leaves the subscription in place.
-      if (object.type === 'FULL') revokePayment(tx, object, at, 'refunded')
+      if (object.type === 'FULL') revokePayment(tx, object, 'refunded', at)
       return
-    case 'chargeback.initiated': revokePayment(tx, object, at, 'chargeback'); return
+    case 'chargeback.initiated': revokePayment(tx, object, 'chargeback', at); return
     default: // donations and future event types: stored, nothing to apply
   }
 }
@@ -714,9 +673,10 @@ export async function cancelBillingSubscription(userId: string): Promise<Billing
 
 // ─── Reconciliation ──────────────────────────────────────────────────────────
 
-// An invoice can be paid up to a day after checkout. Two weeks covers that
-// plus the provider's ~3 days of retries and multiple missed daily runs.
-const FIRST_PAYMENT_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000
+// An invoice can be paid up to a day after checkout, and a renewal is charged
+// before the subscription ends. Two weeks covers that plus the provider's
+// ~3 days of retries and multiple missed daily runs.
+const RECONCILE_LOOKBACK_MS = 14 * 24 * 60 * 60 * 1000
 
 async function reconcileFirstPayment(id: string, providerId: string, now: number) {
   const intent = await getLavaPaymentIntent(providerId)
@@ -743,19 +703,54 @@ async function reconcileFirstPayment(id: string, providerId: string, now: number
 
 /**
  * Compares every subscription that still grants or may grant access with
- * lava.top. Catches events whose webhook retries ran out (about three days).
+ * lava.top. Catches events whose webhook retries ran out (about three days):
+ * paid renewals are recorded with their period, then the subscription state.
+ * A subscription revoked by refunds, or ended within the lookback, is
+ * included too: a renewal whose webhook was lost may still pay for a period
+ * after a refund of an earlier one. One with a chargeback is final.
  */
 export async function reconcileSubscriptions(now = Date.now()): Promise<{ checked: number; failed: number }> {
   if (!plusSettings().lava.apiKey) return { checked: 0, failed: 0 }
   db.transaction(tx => expireStaleCheckouts(tx, now), { behavior: 'immediate' })
 
-  const open = db.select({ id: subscriptions.id }).from(subscriptions)
-    .where(inArray(subscriptions.status, ['active', 'cancelled'])).all()
+  const chargedBack = db.select({ id: payments.providerSubscriptionId }).from(payments)
+    .where(and(eq(payments.status, 'chargeback'), isNotNull(payments.providerSubscriptionId)))
+  const open = db.select({ id: subscriptions.id }).from(subscriptions).where(or(
+    inArray(subscriptions.status, ['active', 'cancelled']),
+    and(
+      notInArray(subscriptions.id, chargedBack),
+      or(isNull(subscriptions.endedAt), gte(subscriptions.endedAt, now - RECONCILE_LOOKBACK_MS)),
+    ),
+  )).all()
   let failed = 0
   for (const { id } of open) {
     try {
+      const renewals = await listLavaRenewals(id)
       const object = await getLavaSubscription(id)
-      db.transaction(tx => applySubscriptionObject(tx, id, object, Date.now()), { behavior: 'immediate' })
+      db.transaction((tx) => {
+        for (const renewal of renewals) {
+          const known = tx.select({ status: payments.status }).from(payments)
+            .where(eq(payments.providerPaymentId, renewal.id)).get()?.status
+          const paidAt = renewal.processedAt ?? renewal.createdAt
+          if (known !== 'succeeded' && paidAt != null) {
+            applyRenewal(tx, { ...renewal, subscriptionId: renewal.subscriptionId ?? id }, paidAt, true)
+          }
+          // A refund or chargeback names the paid charge attempt; a renewal paid
+          // on a later attempt is known by its first attempt's id only.
+          for (const attempt of renewal.attempts?.data ?? []) {
+            if (attempt.id === renewal.id) continue
+            const orphan = tx.select().from(payments).where(and(
+              eq(payments.providerPaymentId, attempt.id),
+              inArray(payments.status, ['refunded', 'chargeback']),
+            )).get()
+            if (!orphan) continue
+            tx.delete(payments).where(eq(payments.id, orphan.id)).run()
+            recordPayment(tx, { providerPaymentId: renewal.id, kind: 'recurring', status: orphan.status as PaymentStatus, subscriptionId: id, at: orphan.lastEventAt ?? Date.now() })
+            applyRevocations(tx, id)
+          }
+        }
+        applySubscriptionObject(tx, id, object, Date.now())
+      }, { behavior: 'immediate' })
     }
     catch (err) {
       failed++
@@ -768,7 +763,7 @@ export async function reconcileSubscriptions(now = Date.now()): Promise<{ checke
       inArray(payments.status, ['pending', 'expired']),
       isNotNull(payments.providerPaymentId),
       isNotNull(payments.userId),
-      gte(payments.createdAt, now - FIRST_PAYMENT_LOOKBACK_MS),
+      gte(payments.createdAt, now - RECONCILE_LOOKBACK_MS),
     )).all()
   for (const { id, providerId } of unconfirmed) {
     try {
