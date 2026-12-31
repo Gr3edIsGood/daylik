@@ -1,6 +1,7 @@
 import { db } from '../../db/index'
 import { libraryItems } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
+import { deleteWithUndo } from '../../utils/deletionUndo'
 
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
@@ -19,9 +20,12 @@ export default defineEventHandler(async (event) => {
   }
 
   if (body._action === 'delete') {
-    db.delete(libraryItems).where(and(eq(libraryItems.id, body.id), eq(libraryItems.userId, userId))).run()
+    const exists = db.select({ id: libraryItems.id }).from(libraryItems)
+      .where(and(eq(libraryItems.id, body.id), eq(libraryItems.userId, userId))).get()
+    if (!exists) throw createError({ statusCode: 404, message: 'Library item not found' })
+    const { undoId } = deleteWithUndo(userId, 'library', body.id, crypto.randomUUID())
     broadcastSync(userId, 'library')
-    return { ok: true }
+    return { ok: true, undoId }
   }
 
   const row = {

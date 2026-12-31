@@ -2,11 +2,24 @@
 import type { Project, ProjectStatus, ProjectType } from '~/types'
 import { PROJECT_COLORS, PROJECT_ICONS } from '~/types'
 import { useProjectsStore } from '~/stores/projects'
+import { useUndo }          from '~/composables/useUndo'
 
 const props = defineProps<{ show: boolean; project?: Project | null }>()
 const emit  = defineEmits<{ close: []; saved: [Project] }>()
 const store = useProjectsStore()
+const undo  = useUndo()
 const { t } = useI18n()
+
+/** Only close on success: the store rolled the list back on a failed delete. */
+async function deleteProject() {
+  if (!props.project) return
+  const result = await undo.track(
+    'project',
+    () => store.remove(props.project!.id),
+    undoId => store.restore(undoId),
+  )
+  if (result) emit('close')
+}
 
 const form = reactive({
   name: '', description: '',
@@ -129,7 +142,7 @@ const selectCls = 'h-10 w-full rounded-lg border border-input bg-card px-3 text-
           variant="ghost"
           size="sm"
           class="text-destructive hover:text-destructive hover:bg-destructive/10"
-          @click="store.remove(project!.id); emit('close')"
+          @click="deleteProject"
         >{{ t('common.delete') }}</UiButton>
         <UiButton variant="ghost" size="sm" @click="emit('close')">{{ t('common.cancel') }}</UiButton>
         <UiButton size="sm" class="flex-1" :disabled="!form.name.trim()" @click="save">

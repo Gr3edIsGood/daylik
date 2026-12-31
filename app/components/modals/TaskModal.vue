@@ -2,12 +2,14 @@
 import type { Task, TaskStatus, TaskPriority } from '~/types'
 import { useTasksStore }    from '~/stores/tasks'
 import { useProjectsStore } from '~/stores/projects'
+import { useUndo }          from '~/composables/useUndo'
 
 const props = defineProps<{ show: boolean; task?: Task | null; defaultProjectId?: string; defaultStatus?: TaskStatus }>()
 const emit  = defineEmits<{ close: []; saved: [Task] }>()
 
 const tasksStore    = useTasksStore()
 const projectsStore = useProjectsStore()
+const undo          = useUndo()
 const { t } = useI18n()
 const projectLabel = useProjectLabel()
 
@@ -128,7 +130,15 @@ async function save() {
 }
 
 async function deleteTask() {
-  if (props.task) { await tasksStore.remove(props.task.id); emit('close') }
+  if (!props.task) return
+  // Only close on success: on a failed delete the store has already put the
+  // card back and the toast says what went wrong.
+  const result = await undo.track(
+    'task',
+    () => tasksStore.remove(props.task!.id),
+    undoId => tasksStore.restore(undoId),
+  )
+  if (result) emit('close')
 }
 </script>
 

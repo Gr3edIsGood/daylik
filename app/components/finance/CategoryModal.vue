@@ -38,8 +38,6 @@ const form = reactive({
   limit: '',
 })
 
-const confirmRemove = ref(false)
-
 /** null = no budget (field left empty); undefined = typed but unparseable. */
 const limitMinor = computed<number | null | undefined>(() => {
   if (!form.limit.trim()) return null
@@ -50,7 +48,6 @@ const canSave = computed(() => Boolean(form.name.trim()) && limitMinor.value !==
 
 watch(() => props.open, (open) => {
   if (!open) return
-  confirmRemove.value = false
   if (props.category) {
     Object.assign(form, {
       name:  props.category.name,
@@ -84,10 +81,11 @@ function save() {
   close()
 }
 
+// The page owns the close: it only closes on a successful delete, an undo
+// toast replaces the old confirm panel.
 function remove() {
   if (!props.category) return
   emit('remove', props.category.id)
-  close()
 }
 </script>
 
@@ -180,24 +178,13 @@ function remove() {
     </div>
 
     <template #footer>
-      <div v-if="confirmRemove" class="space-y-3">
-        <p>{{ t('finance.delete_category_confirm') }}</p>
-        <div class="flex items-center gap-2">
-          <UiButton type="button" variant="ghost" class="h-11 flex-1" @click="confirmRemove = false">
-            {{ t('common.cancel') }}
-          </UiButton>
-          <UiButton type="button" variant="destructive" class="h-11 flex-1" @click="remove">
-            {{ t('common.delete') }}
-          </UiButton>
-        </div>
-      </div>
-      <div v-else class="flex items-center gap-2">
+      <div class="flex items-center gap-2">
         <UiButton
           v-if="category"
           type="button"
           variant="ghost"
           class="h-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          @click="confirmRemove = true"
+          @click="remove"
         >{{ t('common.delete') }}</UiButton>
         <UiButton type="button" class="h-11 flex-1" :disabled="!canSave" @click="save">
           {{ category ? t('common.save') : t('common.add') }}

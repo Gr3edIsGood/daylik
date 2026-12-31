@@ -66,3 +66,17 @@ export function broadcastSync(userId: string, resource: string) {
     try { peer.send(msg) } catch { /* ignore stale peers */ }
   }
 }
+
+/**
+ * Send a one-off event message ({ type: 'event', ...payload }) to every
+ * connected peer for this user. Used where the client must show something
+ * rather than only re-fetch: e.g. the owner deleted a shared project.
+ */
+export function sendUserMessage(userId: string, payload: Record<string, unknown>) {
+  const peers = userPeers.get(userId)
+  if (!peers?.size) return
+  const msg = JSON.stringify({ type: 'event', ...payload })
+  for (const peer of peers) {
+    try { peer.send(msg) } catch { /* ignore stale peers */ }
+  }
+}

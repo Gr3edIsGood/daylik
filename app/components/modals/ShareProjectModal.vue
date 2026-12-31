@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ProjectShare } from '~/types'
+import { useUndo } from '~/composables/useUndo'
 
 const props = defineProps<{ show: boolean; projectId: string; projectName: string }>()
 const emit  = defineEmits<{ close: [] }>()
@@ -7,6 +8,8 @@ const emit  = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
 // ── State ─────────────────────────────────────────────────────────────────────
+const undo = useUndo()
+
 const permission = ref<'view' | 'edit'>('edit')
 const shares     = ref<ProjectShare[]>([])
 const generating = ref(false)
@@ -61,8 +64,20 @@ function linkUrl(token: string) {
 
 // ── Revoke ───────────────────────────────────────────────────────────────────
 async function revoke(shareId: string) {
-  await $fetch(`/api/share/${shareId}`, { method: 'DELETE' })
-  shares.value = shares.value.filter(s => s.id !== shareId)
+  try {
+    const res = await $fetch<{ ok: boolean; undoId: string }>(`/api/share/${shareId}`, { method: 'DELETE' })
+    shares.value = shares.value.filter(s => s.id !== shareId)
+    if (res?.undoId) {
+      // The revoked member's app re-reads projects/tasks over WebSocket; the
+      // owner only needs the member list back here.
+      undo.add('share', t('undo.deleted_share'), res.undoId, async () => {
+        shares.value = await $fetch<ProjectShare[]>(`/api/share/project/${props.projectId}`)
+      })
+    }
+  }
+  catch {
+    undo.info(t('undo.delete_failed'))
+  }
 }
 </script>
 

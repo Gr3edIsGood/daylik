@@ -51,9 +51,29 @@ export const useLibraryStore = defineStore('library', {
       if (item) await this.update(id, { favorite: !item.favorite })
     },
 
-    async remove(id: string) {
-      await $fetch('/api/db/library', { method: 'POST', body: { _action: 'delete', id } })
-      this.items = this.items.filter((i) => i.id !== id)
+    /** Optimistic: the row leaves the list at once; a failed request puts it back at its index. */
+    async remove(id: string): Promise<{ undoId: string } | null> {
+      const index = this.items.findIndex(i => i.id === id)
+      if (index === -1) return null
+      const removed = this.items[index]!
+      this.items.splice(index, 1)
+      try {
+        return await $fetch<{ ok: boolean; undoId: string }>('/api/db/library', {
+          method: 'POST',
+          body:  { _action: 'delete', id },
+        })
+      }
+      catch (err) {
+        this.items.splice(Math.min(index, this.items.length), 0, removed)
+        throw err
+      }
+    },
+
+    /** Restores the item: re-reads the list. */
+    async restore(undoId: string) {
+      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
+      this.loaded = false
+      await this.hydrate()
     },
   },
 })

@@ -123,6 +123,9 @@ watch(() => navConfig.value.showFinance, (on) => {
     <!-- PWA offline / update banners -->
     <PwaBanner />
 
+    <!-- Delete-undo toasts (10 s window, pause on hover/focus/blur) -->
+    <UndoToaster />
+
     <main class="app-main"><slot /></main>
     <!-- /voice is the assistant itself, a second input there would compete with it -->
     <div v-if="route.path !== '/voice'" class="app-composer"><LayoutComposer /></div>

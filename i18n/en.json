@@ -754,5 +754,27 @@
     "data_body": "The TinyASR models were trained primarily on the YODAS v3 dataset (ESPnet), built from YouTube audio licensed under",
     "data_card": "Dataset card",
     "notice_file": "The same information sits next to the files:"
+  },
+  "undo": {
+    "button": "Undo",
+    "restored": "Restored",
+    "deleted_task": "Task deleted",
+    "deleted_project": "Project deleted",
+    "deleted_routine": "Routine deleted",
+    "deleted_contact": "Contact deleted",
+    "deleted_contact_note": "Note deleted",
+    "deleted_library": "Item deleted",
+    "deleted_transaction": "Transaction deleted",
+    "deleted_category": "Category deleted",
+    "deleted_account": "Account deleted",
+    "deleted_share": "Member access revoked",
+    "delete_failed": "Could not delete",
+    "undo_failed": "Could not restore",
+    "undo_expired": "Time is up — the deletion can no longer be undone",
+    "undo_parent_project": "Restore the project first",
+    "undo_parent_contact": "Restore the contact first",
+    "undo_conflict": "Could not restore: the object was changed",
+    "undo_no_access": "No access to restore",
+    "project_deleted_by_owner": "Project “{name}” deleted by its owner"
   }
 }
