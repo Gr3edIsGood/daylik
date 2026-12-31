@@ -192,6 +192,11 @@ if (!existingCols('routines').includes('notify_times')) {
 if (!existingCols('tasks').includes('recurrence')) {
   sqlite.exec(`ALTER TABLE tasks ADD COLUMN recurrence TEXT`)
 }
+if (!existingCols('tasks').includes('idempotency_key')) {
+  sqlite.exec(`ALTER TABLE tasks ADD COLUMN idempotency_key TEXT`)
+}
+// One task per account and client key; existing rows keep NULL and never collide.
+sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS tasks_user_idempotency_key ON tasks (user_id, idempotency_key)`)
 if (!existingCols('users').includes('signup_source')) {
   sqlite.exec(`ALTER TABLE users ADD COLUMN signup_source TEXT`)
 }

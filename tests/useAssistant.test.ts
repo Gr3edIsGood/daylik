@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DraftAction, TurnResponse } from '../shared/assistant'
 import type { PlusStatusResponse } from '../shared/plus'
-import { useAssistant } from '../app/composables/useAssistant'
 
 const store = vi.hoisted(() => ({ items: [], hydrate: async () => {} }))
 vi.mock('~/stores/contacts', () => ({ useContactsStore: () => store }))
@@ -13,6 +12,10 @@ vi.mock('~/stores/tasks', () => ({ useTasksStore: () => store }))
 
 // Vue is not a direct dependency, and these tests only read state after each call,
 // so plain boxes stand in for Nuxt's auto-imported reactivity helpers.
+// The conversation is a module-level singleton (the shared-account persistence
+// work), so it evaluates `watch`/`effectScope` at import time and its state
+// outlives a test: the reactive helpers must exist before the dynamic import,
+// and beforeEach resets the module, as tests/assistant-conversation.test.ts does.
 const ref = <T>(value: T) => ({ value })
 const fetchMock = vi.fn()
 let mounted: (() => unknown) | undefined
@@ -22,10 +25,22 @@ Object.assign(globalThis, {
   computed: <T>(get: () => T) => ({ get value() { return get() } }),
   readonly: <T>(value: T) => value,
   toRaw: <T>(value: T) => value,
+  watch: () => {},
+  effectScope: () => ({ run: <T>(fn: () => T): T => fn() }),
   onBeforeUnmount: () => {},
   onMounted: (fn: () => unknown) => { mounted = fn },
   useI18n: () => ({ locale: ref('ru') }),
   $fetch: fetchMock,
+})
+
+let useAssistant: typeof import('../app/composables/useAssistant')['useAssistant']
+
+beforeEach(async () => {
+  const mod = await import('../app/composables/useAssistant')
+  useAssistant = mod.useAssistant
+  mod.__assistantTest({ reset: true })
+  fetchMock.mockReset()
+  mounted = undefined
 })
 
 const task: DraftAction = { id: 'a1', type: 'create_task', title: 'Позвонить Маше' } as DraftAction
@@ -51,11 +66,6 @@ async function withDraft() {
 }
 
 describe('useAssistant Daylik+ errors', () => {
-  beforeEach(() => {
-    fetchMock.mockReset()
-    mounted = undefined
-  })
-
   it('keeps the conversation and draft on 402 plus_required', async () => {
     const assistant = await withDraft()
     fetchMock.mockRejectedValueOnce(httpError(402, 'plus_required'))

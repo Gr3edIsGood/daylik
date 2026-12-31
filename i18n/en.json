@@ -147,7 +147,8 @@
   },
   "composer": {
     "label": "New entry",
-    "placeholder": "Type or say it"
+    "placeholder": "Type or say it",
+    "resume": "Resume conversation"
   },
   "common": {
     "close": "Close",
@@ -426,6 +427,9 @@
   },
   "voice": {
     "title": "Capture",
+    "panel_title": "Assistant",
+    "collapse": "Collapse",
+    "collapse_aria": "Collapse the chat — the conversation is kept",
     "tap_to_speak": "Tap to speak",
     "starting": "Turning the microphone on…",
     "listening": "Listening…",
@@ -484,6 +488,7 @@
     "error_plus_limit_at": "You've used the 24-hour assistant limit. Next request available: {time}. Your text is still in the box.",
     "open_plus": "Open Daylik+",
     "trial_hint": "Your first request starts a {days}-day free Daylik+ trial.",
+    "error_interrupted": "The request was interrupted — your text is back in the composer.",
     "error_apply": "Some items weren't saved. The rest are still in the draft — try applying again.",
     "speech_error": {
       "mic_denied": "Microphone access is blocked. Allow it in your browser settings or type instead.",

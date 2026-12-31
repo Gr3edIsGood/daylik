@@ -113,6 +113,11 @@ export default defineEventHandler(async (event) => {
   if (!perm) throw createError({ statusCode: 403, message: 'No access to this project' })
   if (perm === 'view') throw createError({ statusCode: 403, message: 'View-only access' })
 
+  const idempotencyKey: unknown = body.idempotencyKey ?? null
+  if (idempotencyKey !== null && (typeof idempotencyKey !== 'string' || !/^[\w-]{1,128}$/.test(idempotencyKey))) {
+    throw createError({ statusCode: 400, message: 'Invalid idempotency key' })
+  }
+
   const row = {
     id:          crypto.randomUUID(),
     userId,
@@ -129,7 +134,14 @@ export default defineEventHandler(async (event) => {
     createdAt:   now,
     updatedAt:   now,
   }
-  db.insert(tasks).values(row).run()
+  const inserted = db.insert(tasks).values({ ...row, idempotencyKey })
+    .onConflictDoNothing({ target: [tasks.userId, tasks.idempotencyKey] }).run()
+  if (!inserted.changes) {
+    // A retry of a create that already landed: return that task; no second row, broadcast or push.
+    const { idempotencyKey: _key, ...existing } = db.select().from(tasks)
+      .where(and(eq(tasks.userId, userId), eq(tasks.idempotencyKey, idempotencyKey as string))).get()!
+    return { ...existing, labels: JSON.parse(existing.labels), notifyTimes: existing.notifyTimes ? JSON.parse(existing.notifyTimes) : [] }
+  }
 
   // Broadcast to all project members
   for (const uid of getProjectUserIds(targetProject)) broadcastSync(uid, 'tasks')

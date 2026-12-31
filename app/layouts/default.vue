@@ -34,6 +34,17 @@ const passkeys = reactive(usePasskeys())
 const isDesktop = useIsDesktop()
 const route = useRoute()
 
+// When the voice panel closes, return the focus to whatever opened it.
+let voiceOpener: HTMLElement | null = null
+watch(showVoice, (open) => {
+  if (!import.meta.client) return
+  if (open) voiceOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  else {
+    voiceOpener?.focus()
+    voiceOpener = null
+  }
+})
+
 // Real-time cross-device sync
 useSync()
 
@@ -117,23 +128,27 @@ watch(() => navConfig.value.showFinance, (on) => {
     <div v-if="route.path !== '/voice'" class="app-composer"><LayoutComposer /></div>
     <LayoutAppNav class="app-nav" />
 
-    <!-- ── Global overlays (both breakpoints) ── -->
+    <!-- ── Assistant: a docked third column on desktop, fullscreen chat on phones ── -->
+    <!-- Closing drops nothing (state is shared + persisted), so no surface here needs a scrim. -->
+    <aside
+      v-if="showVoice && isDesktop"
+      class="voice-panel flex flex-col overflow-hidden border-l border-border bg-card"
+      :aria-label="t('voice.panel_title')"
+    >
+      <AssistantPanelHeader @collapse="showVoice = false" />
+      <VoiceCapture class="min-h-0 flex-1" @done="showVoice = false" @cancel="showVoice = false" />
+    </aside>
+
     <Teleport to="body">
-      <!-- Voice capture sheet -->
-      <!-- The root itself has no transition, so Vue is told how long to wait. -->
+      <!-- Phone: the chat takes the whole screen — a fixed surface, not a dismissible sheet. -->
       <Transition name="voice" :duration="{ enter: 300, leave: 200 }">
         <div
-          v-if="showVoice"
-          class="voice fixed inset-0 z-50 flex flex-col justify-end"
-          @click.self="showVoice = false"
+          v-if="showVoice && !isDesktop"
+          class="voice-full fixed inset-0 z-50 flex flex-col bg-card"
+          style="padding-bottom: env(safe-area-inset-bottom)"
         >
-          <div
-            class="voice-sheet relative bg-card rounded-t-3xl flex flex-col w-full max-w-[720px] mx-auto"
-            style="max-height: 92dvh; padding-bottom: env(safe-area-inset-bottom)"
-          >
-            <div class="w-10 h-1.5 shrink-0 rounded-full bg-border mx-auto mt-3 mb-1" />
-            <VoiceCapture @done="showVoice = false" />
-          </div>
+          <AssistantPanelHeader @collapse="showVoice = false" />
+          <VoiceCapture class="min-h-0 flex-1" @done="showVoice = false" @cancel="showVoice = false" />
         </div>
       </Transition>
 
@@ -351,24 +366,25 @@ watch(() => navConfig.value.showFinance, (on) => {
 .app-nav { grid-area: nav; }
 
 @media (min-width: 900px) {
-  .app { grid-template: "nav main" minmax(0, 1fr) "nav composer" auto / 208px minmax(0, 1fr); }
+  .app { grid-template: "nav main voice" minmax(0, 1fr) "nav composer voice" auto / 208px 1fr auto; }
   /* Pages are centred: the same gutter on both keeps the composer's edges on the page's. */
   .app-main, .app-composer { scrollbar-gutter: stable both-edges; }
   .app-composer { overflow: hidden; }
+  /* The voice panel is the app's third column: tasks stay visible and clickable. */
+  .voice-panel { grid-area: voice; width: min(400px, 36vw); animation: panel-in 220ms var(--ease-out); }
+}
+@keyframes panel-in {
+  from { opacity: 0; transform: translateX(16px); }
 }
 
-/* The scrim fades in place while the sheet travels, so they move separately. */
-.voice::before { content: ""; position: absolute; inset: 0; background: var(--scrim); }
-.voice-enter-active::before { transition: opacity 300ms var(--ease-out); }
-.voice-leave-active::before { transition: opacity 200ms var(--ease-out); }
-.voice-enter-active .voice-sheet { transition: transform 300ms var(--ease-out), opacity 300ms var(--ease-out); }
-.voice-leave-active .voice-sheet { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out); }
-.voice-enter-from::before,
-.voice-leave-to::before { opacity: 0; }
-.voice-enter-from .voice-sheet,
-.voice-leave-to .voice-sheet { transform: translateY(100%); }
+/* Phone: the chat is fullscreen — it slides up over the page, nothing behind it to misclick. */
+.voice-enter-active.voice-full { transition: transform 300ms var(--ease-out), opacity 300ms var(--ease-out); }
+.voice-leave-active.voice-full { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out); }
+.voice-enter-from.voice-full,
+.voice-leave-to.voice-full { transform: translateY(100%); opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .voice-enter-from .voice-sheet,
-  .voice-leave-to .voice-sheet { opacity: 0; transform: none; }
+  .voice-panel { animation: none; }
+  .voice-enter-from.voice-full,
+  .voice-leave-to.voice-full { opacity: 0; transform: none; }
 }
 </style>

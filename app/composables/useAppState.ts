@@ -15,7 +15,7 @@ const _pageWidth    = ref(680)
 let voiceIntent: VoiceIntent | null = null
 
 export function useAppState() {
-  function openVoice(intent: VoiceIntent) {
+  function openVoice(intent: VoiceIntent = {}) {
     voiceIntent = intent
     _showVoice.value = true
   }
