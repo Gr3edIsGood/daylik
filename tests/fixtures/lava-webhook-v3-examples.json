@@ -332,5 +332,71 @@
         "subscriptionCancelled": false
       }
     }
+  },
+  "donation_success": {
+    "version": 3,
+    "eventId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "eventType": "donation.success",
+    "createdAt": "2026-11-27T11:38:27Z",
+    "data": {
+      "object": {
+        "id": "9c2e7a10-41b5-4f0d-8e63-5a7b9c1d3e2f",
+        "type": "ONE_TIME",
+        "status": "COMPLETED",
+        "source": "SITE",
+        "createdAt": "2026-11-27T11:37:50Z",
+        "processedAt": "2026-11-27T11:38:26Z",
+        "amount": {
+          "currency": "RUB",
+          "total": 500,
+          "fee": 50,
+          "net": 450,
+          "feePayer": "AUTHOR"
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "type": "DONATE"
+        },
+        "paymentData": {
+          "method": "SBP"
+        },
+        "donation": {
+          "message": "Thanks for your content!"
+        }
+      }
+    }
+  },
+  "donation_failure": {
+    "version": 3,
+    "eventId": "b2c3d4e5-f6a7-4890-bcde-f123456789ab",
+    "eventType": "donation.failure",
+    "createdAt": "2026-11-27T11:42:15Z",
+    "data": {
+      "object": {
+        "id": "0d3f8b21-52c6-4a1e-9f74-6b8c0d2e4f3a",
+        "type": "ONE_TIME",
+        "status": "FAILED",
+        "source": "SITE",
+        "createdAt": "2026-11-27T11:41:40Z",
+        "processedAt": "2026-11-27T11:42:14Z",
+        "amount": {
+          "currency": "RUB",
+          "total": 500,
+          "feePayer": "AUTHOR"
+        },
+        "buyer": {
+          "email": "test@lava.top"
+        },
+        "product": {
+          "type": "DONATE"
+        },
+        "failure": {
+          "code": "ERROR_011",
+          "message": "Declined by Antifraud"
+        }
+      }
+    }
   }
 }

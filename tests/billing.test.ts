@@ -907,6 +907,15 @@ describe('webhook v3 contract: the examples of lava.top\'s schema', () => {
         kind: 'recurring', status: 'failed', provider_subscription_id: SUBSCRIPTION,
       })
       expect(subscription(SUBSCRIPTION)!.status).toBe('revoked')
+
+      // Donations are stored without being applied: no payment row, no access.
+      await send('donation_success')
+      await send('donation_failure')
+      for (const don of [example.donation_success, example.donation_failure]) {
+        expect(paymentByProvider(don.data.object.id), don.eventType).toBeUndefined()
+        expect(raw.prepare(`SELECT processed_at FROM billing_events WHERE event_id = ?`).get(don.eventId))
+          .toMatchObject({ processed_at: expect.any(Number) })
+      }
     }
     finally {
       vi.useRealTimers()

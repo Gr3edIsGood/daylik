@@ -351,3 +351,184 @@ describe('any delivery order of the facts', () => {
     }
   }, 60_000)
 })
+
+describe('a database recorded before payments kept their period', () => {
+  const refundedAt = at('2027-03-10T00:00:00Z')
+
+  /**
+   * A subscription paid like the code before 11d64f9c recorded it: no payment
+   * keeps its period, and the subscription's own period was grown by the
+   * latest renewal. The webhook payloads stay, as the old code stored them.
+   */
+  async function legacyThreeMonths() {
+    const state = await paidThreeMonths()
+    NAMES.forEach(name => deliver(state.paid[name]))
+    raw.exec(`UPDATE payments SET period_ends_at = NULL`)
+    raw.prepare(`UPDATE subscriptions SET period_ends_at = ?`).run(ENDS.march)
+    return state
+  }
+
+  it.each(['before', 'after'] as const)(
+    'keeps March until April 3rd after a refund of January: subscription.expired %s the refund', async (order) => {
+      const { user, subscriptionId, ids } = await legacyThreeMonths()
+      vi.setSystemTime(refundedAt)
+      const refund = await fake.refund(ids.january, { deliver: false }) as Event[]
+      const [expired] = await fake.expire(subscriptionId, { deliver: false }) as Event[]
+
+      if (order === 'before') refund.forEach(deliver)
+      deliver(expired!)
+      if (order === 'after') refund.forEach(deliver)
+
+      expect(paymentStatus(ids.january)).toBe('refunded')
+      expect(ent.getAccess(user)).toMatchObject(cancelled(ENDS.march))
+      expect(ent.getAccess(user, ENDS.march - 1).allowed).toBe(true)
+      expect(ent.getAccess(user, ENDS.march + 1).allowed).toBe(false)
+      await reconcile()
+      expect(ent.getAccess(user)).toMatchObject(cancelled(ENDS.march))
+    },
+  )
+
+  it('keeps March until April 3rd after a refund of January and a reconciled snapshot with terminatedAt', async () => {
+    const { user, subscriptionId, ids } = await legacyThreeMonths()
+    vi.setSystemTime(refundedAt)
+    ;(await fake.refund(ids.january, { deliver: false }) as Event[]).forEach(deliver)
+    await fake.expire(subscriptionId, { deliver: false }) // provider state only, its event is lost
+    vi.setSystemTime(at('2027-03-15T00:00:00Z'))
+
+    await reconcile()
+    expect(ent.getAccess(user)).toMatchObject(cancelled(ENDS.march))
+    // Reconciliation backfills the exact periods of the payments that still
+    // pay; a refunded payment's period is never needed for access.
+    expect(raw.prepare(`SELECT period_ends_at FROM payments WHERE provider_payment_id = ?`).pluck().get(ids.march)).toBe(ENDS.march)
+    await reconcile()
+    expect(ent.getAccess(user)).toMatchObject(cancelled(ENDS.march))
+  })
+
+  it('a refund of the last paid period closes the access', async () => {
+    const { user, ids } = await legacyThreeMonths()
+    vi.setSystemTime(refundedAt)
+    // Only the refund: the provider's subscription.expired that lava.top sends
+    // along with it must not close the access in its place.
+    const [refund] = await fake.refund(ids.march, { deliver: false }) as Event[]
+    deliver(refund!)
+
+    expect(paymentStatus(ids.march)).toBe('refunded')
+    expect(ent.getAccess(user)).toMatchObject(NONE)
+    await reconcile()
+    expect(ent.getAccess(user)).toMatchObject(NONE)
+  })
+
+  it('derives the periods from the success times when no webhook payload is stored', async () => {
+    const { user, subscriptionId, ids, paid } = await paidThreeMonths()
+    // Each success delivered at its own time: it stands in for the paid time.
+    NAMES.forEach(name => { vi.setSystemTime(PAID[name]); deliver(paid[name]) })
+    raw.exec(`UPDATE payments SET period_ends_at = NULL`)
+    raw.prepare(`UPDATE subscriptions SET period_ends_at = ?`).run(ENDS.march)
+    raw.exec(`DELETE FROM billing_events`)
+
+    vi.setSystemTime(refundedAt)
+    ;(await fake.refund(ids.january, { deliver: false }) as Event[]).forEach(deliver)
+    const [expired] = await fake.expire(subscriptionId, { deliver: false }) as Event[]
+    deliver(expired!)
+
+    expect(ent.getAccess(user)).toMatchObject(cancelled(ENDS.march))
+    // An estimate is not recorded as if the period were known.
+    expect(raw.prepare(`SELECT count(*) FROM payments WHERE period_ends_at IS NOT NULL`).pluck().get()).toBe(0)
+  })
+})
+
+describe('a first payment whose success was lost', () => {
+  const refundedAt = at('2027-03-10T00:00:00Z')
+
+  /**
+   * A Daylik checkout whose payment.success webhook was lost for good: the
+   * checkout row holds the only local trace of the first payment, and the
+   * February and March renewals arrive without an owner.
+   */
+  async function lostFirstPayment() {
+    vi.setSystemTime(PAID.january)
+    const user = randomUUID()
+    raw.prepare(`INSERT INTO users (id, username, password_hash, created_at, trial_started_at) VALUES (?, ?, 'x', '2026-01-01T00:00:00Z', ?)`)
+      .run(user, user, PAID.january - 60 * DAY)
+    await billing.createCheckout(user, { email: 'buyer@example.com', currency: 'RUB' }, { origin: null, language: 'ru' })
+    const checkout = raw.prepare(`SELECT * FROM payments WHERE user_id = ?`).get(user) as Record<string, unknown>
+    const intentId = checkout.provider_payment_id as string
+    await fake.pay(intentId, { deliver: false }) // the success event is lost, never delivered
+    const subscriptionId = fake.intents.get(intentId).subscriptionId as string
+    vi.setSystemTime(PAID.february)
+    const [february] = await fake.renew(subscriptionId, { deliver: false }) as Event[]
+    vi.setSystemTime(PAID.march)
+    const [march] = await fake.renew(subscriptionId, { deliver: false }) as Event[]
+    const ids = { january: intentId, february: february!.data.object.id, march: march!.data.object.id }
+    return { user, subscriptionId, ids, paid: { february: february!, march: march! } }
+  }
+
+  it.each(['before', 'after'] as const)(
+    'a refund of January leaves March paid once reconciliation records the first payment: refund %s the renewals', async (order) => {
+      const { user, subscriptionId, ids, paid } = await lostFirstPayment()
+      vi.setSystemTime(refundedAt)
+      const refund = await fake.refund(ids.january, { deliver: false }) as Event[]
+      if (order === 'before') refund.forEach(deliver)
+      vi.setSystemTime(PAID.february); deliver(paid.february)
+      vi.setSystemTime(PAID.march); deliver(paid.march)
+      if (order === 'after') refund.forEach(deliver)
+
+      // Nothing owns the subscription before the first payment is recorded.
+      expect(ent.getAccess(user)).toMatchObject(NONE)
+      await reconcile()
+      expect(ent.getAccess(user)).toMatchObject(active(ENDS.march))
+      expect(raw.prepare(`SELECT status, period_ends_at, provider_subscription_id FROM payments WHERE provider_payment_id = ?`).get(ids.january))
+        .toEqual({ status: 'refunded', period_ends_at: ENDS.january, provider_subscription_id: subscriptionId })
+      expect(raw.prepare(`SELECT count(*) FROM payments WHERE user_id = ?`).pluck().get(user)).toBe(3)
+      expect(raw.prepare(`SELECT user_id, status FROM subscriptions WHERE id = ?`).get(subscriptionId))
+        .toEqual({ user_id: user, status: 'active' })
+    },
+  )
+
+  it.each(['before', 'after'] as const)(
+    'a refund of January plus the provider ending the subscription keeps March: subscription.expired %s the refund', async (order) => {
+      const { user, subscriptionId, ids, paid } = await lostFirstPayment()
+      vi.setSystemTime(refundedAt)
+      const refund = await fake.refund(ids.january, { deliver: false }) as Event[]
+      const [expired] = await fake.expire(subscriptionId, { deliver: false }) as Event[]
+      if (order === 'before') refund.forEach(deliver)
+      vi.setSystemTime(at('2027-03-11T00:00:00Z')); deliver(expired!)
+      vi.setSystemTime(PAID.february); deliver(paid.february)
+      vi.setSystemTime(PAID.march); deliver(paid.march)
+      if (order === 'after') refund.forEach(deliver)
+
+      await reconcile()
+      expect(ent.getAccess(user)).toMatchObject(cancelled(ENDS.march))
+      expect(ent.getAccess(user, ENDS.march + 1).allowed).toBe(false)
+      expect(paymentStatus(ids.january)).toBe('refunded')
+    },
+  )
+
+  it.each(['before', 'after'] as const)(
+    'a chargeback of January closes the whole subscription: subscription.cancelled %s the renewals', async (order) => {
+      const { user, subscriptionId, ids, paid } = await lostFirstPayment()
+      // The cancellation is created while the subscription is still active at
+      // the provider; the chargeback event then follows on its own.
+      const [cancelledEvent] = await fake.cancel(subscriptionId, { deliver: false }) as Event[]
+      const [chargeback] = await fake.chargeback(ids.january, { deliver: false }) as Event[]
+      if (order === 'before') {
+        deliver(chargeback!)
+        vi.setSystemTime(PAID.february); deliver(paid.february)
+        vi.setSystemTime(PAID.march); deliver(paid.march)
+        vi.setSystemTime(at('2027-03-11T00:00:00Z')); deliver(cancelledEvent!)
+      }
+      else {
+        vi.setSystemTime(PAID.february); deliver(paid.february)
+        vi.setSystemTime(PAID.march); deliver(paid.march)
+        vi.setSystemTime(at('2027-03-11T00:00:00Z')); deliver(cancelledEvent!)
+        deliver(chargeback!)
+      }
+
+      await reconcile()
+      expect(ent.getAccess(user)).toMatchObject(NONE)
+      expect(ent.getAccess(user, ENDS.march - 1).allowed).toBe(false)
+      expect(paymentStatus(ids.january)).toBe('chargeback')
+      expect(raw.prepare(`SELECT status FROM subscriptions WHERE id = ?`).pluck().get(subscriptionId)).toBe('revoked')
+    },
+  )
+})

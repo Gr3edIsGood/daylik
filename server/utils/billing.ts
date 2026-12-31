@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, notInArray, or } from 'drizzle-orm'
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, notInArray, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../db/index'
 import { billingEvents, payments, pushSubscriptions, subscriptions } from '../db/schema'
@@ -338,8 +338,49 @@ function advanceSubscription(tx: Tx, id: string, change: SubscriptionChange) {
  * - with no paid payment left the subscription is revoked.
  * Without refunds or chargebacks the provider events alone decide.
  */
+/**
+ * Period end a paid payment bought, recovered for rows recorded before
+ * payments kept `period_ends_at` (databases created by code older than
+ * 11d64f9c). The stored webhook payload holds the exact input the old code
+ * used, so the value is exact and written back. Without a stored event the
+ * time the success was received stands in for the paid time — that can only
+ * make the period longer (late delivery), and reconciliation replaces the
+ * estimate with the provider's exact dates: renewals through
+ * GET /api/v1/renewals, a first payment through its intent once a refund or
+ * chargeback arrives. A period is always derivable for rows this code wrote:
+ * `last_event_at`/`created_at` are set on every recorded payment.
+ */
+function recordedPeriodEnd(tx: Tx, row: { id: string; providerPaymentId: string | null; kind: string }): number | null {
+  if (!row.providerPaymentId) return null
+  const event = tx.select({ payload: billingEvents.payload }).from(billingEvents).where(and(
+    inArray(billingEvents.eventType, ['payment.success', 'subscription.recurring.payment.success']),
+    sql`json_extract(${billingEvents.payload}, '$.data.object.id') = ${row.providerPaymentId}`,
+  )).orderBy(desc(billingEvents.occurredAt)).get()
+  if (!event) return null
+  const parsed = z.object({
+    data: z.object({
+      object: z.object({
+        processedAt: z.string().optional(),
+        createdAt: z.string().optional(),
+      }).optional(),
+    }).optional(),
+  }).safeParse(JSON.parse(event.payload))
+  const object = parsed.success ? parsed.data.data?.object : undefined
+  // A renewal is charged when the previous period ends; a first payment when it was processed.
+  const at = Date.parse((row.kind === 'recurring' ? object?.createdAt : object?.processedAt) ?? object?.createdAt ?? object?.processedAt ?? '')
+  return Number.isNaN(at) ? null : addBillingMonth(at)
+}
+
 function applyRevocations(tx: Tx, id: string) {
-  const rows = tx.select({ status: payments.status, periodEndsAt: payments.periodEndsAt }).from(payments).where(and(
+  const rows = tx.select({
+    id: payments.id,
+    kind: payments.kind,
+    providerPaymentId: payments.providerPaymentId,
+    status: payments.status,
+    periodEndsAt: payments.periodEndsAt,
+    lastEventAt: payments.lastEventAt,
+    createdAt: payments.createdAt,
+  }).from(payments).where(and(
     eq(payments.providerSubscriptionId, id),
     inArray(payments.status, ['succeeded', 'refunded', 'chargeback']),
   )).all()
@@ -352,13 +393,19 @@ function applyRevocations(tx: Tx, id: string) {
       .where(eq(subscriptions.id, id)).run()
     return
   }
-  const paid = rows.filter(r => r.status === 'succeeded')
-  if (paid.some(r => r.periodEndsAt == null)) {
-    // Recorded before payments kept their period: the subscription keeps its own.
-    console.warn(`[billing] subscription ${id} has a paid payment without a recorded period; refund not applied to access`)
-    return
+  const paid: number[] = []
+  for (const r of rows.filter(r => r.status === 'succeeded')) {
+    if (r.periodEndsAt != null) { paid.push(r.periodEndsAt); continue }
+    const fromEvent = recordedPeriodEnd(tx, r)
+    if (fromEvent != null) {
+      paid.push(fromEvent)
+      // Exactly what the code that recorded the payment would have stored: keep it.
+      tx.update(payments).set({ periodEndsAt: fromEvent, updatedAt: now }).where(eq(payments.id, r.id)).run()
+      continue
+    }
+    paid.push(addBillingMonth(r.lastEventAt ?? r.createdAt))
   }
-  const end = paid.length ? Math.max(...paid.map(r => r.periodEndsAt!)) : null
+  const end = paid.length ? Math.max(...paid) : null
   // Cancelled or ended during the latest paid period; a failed renewal before
   // a later paid one does not count.
   const start = end === null ? 0 : new Date(end).setUTCMonth(new Date(end).getUTCMonth() - 1)
@@ -691,11 +738,15 @@ async function reconcileFirstPayment(id: string, providerId: string, now: number
   if (paidAt == null) throw new Error('Completed payment has no confirmed payment date')
 
   db.transaction((tx) => {
-    // A webhook can settle or revoke the invoice while the provider calls are in flight.
-    const pending = tx.select({ id: payments.id }).from(payments).where(and(
-      eq(payments.id, id), isNotNull(payments.userId), inArray(payments.status, ['pending', 'expired']),
+    // A webhook can settle or revoke the invoice while the provider calls are in
+    // flight. A refund or chargeback that arrived before payment.success did
+    // leaves the row neither pending nor expired — the payment itself is still
+    // worth recording, the revocation then applies by itself.
+    const unapplied = tx.select({ id: payments.id }).from(payments).where(and(
+      eq(payments.id, id), isNotNull(payments.userId),
+      inArray(payments.status, ['pending', 'expired', 'refunded', 'chargeback']),
     )).get()
-    if (!pending) return
+    if (!unapplied) return
     applyFirstPayment(tx, { ...intent, processedAt: paidAt }, paidAt, true)
     applySubscriptionObject(tx, subscription.id, subscription, now)
   }, { behavior: 'immediate' })
@@ -721,6 +772,11 @@ export async function reconcileSubscriptions(now = Date.now()): Promise<{ checke
       notInArray(subscriptions.id, chargedBack),
       or(isNull(subscriptions.endedAt), gte(subscriptions.endedAt, now - RECONCILE_LOOKBACK_MS)),
     ),
+    // Revoked by refunds, so never ended by the provider: a lost renewal may
+    // still pay for a period after the refund, but once nothing has touched
+    // the row for two weeks reconciliation stops re-reading it.
+    and(eq(subscriptions.status, 'revoked'), isNull(subscriptions.endedAt),
+      gte(subscriptions.updatedAt, now - RECONCILE_LOOKBACK_MS)),
   )).all()
   let failed = 0
   for (const { id } of open) {
@@ -729,10 +785,14 @@ export async function reconcileSubscriptions(now = Date.now()): Promise<{ checke
       const object = await getLavaSubscription(id)
       db.transaction((tx) => {
         for (const renewal of renewals) {
-          const known = tx.select({ status: payments.status }).from(payments)
-            .where(eq(payments.providerPaymentId, renewal.id)).get()?.status
+          const known = tx.select({ status: payments.status, periodEndsAt: payments.periodEndsAt }).from(payments)
+            .where(eq(payments.providerPaymentId, renewal.id)).get()
           const paidAt = renewal.processedAt ?? renewal.createdAt
-          if (known !== 'succeeded' && paidAt != null) {
+          // Rows without a recorded period are applied again: it backfills the
+          // exact one for rows recorded before payments kept it, and upgrades a
+          // refund that arrived before its renewal. Other known payments keep
+          // their state.
+          if (paidAt != null && (!known || known.periodEndsAt == null)) {
             applyRenewal(tx, { ...renewal, subscriptionId: renewal.subscriptionId ?? id }, paidAt, true)
           }
           // A refund or chargeback names the paid charge attempt; a renewal paid
@@ -757,15 +817,25 @@ export async function reconcileSubscriptions(now = Date.now()): Promise<{ checke
       console.error(`[billing] reconcile ${id} failed:`, err instanceof Error ? err.message : err)
     }
   }
-  const unconfirmed = db.select({ id: payments.id, providerId: payments.providerPaymentId }).from(payments)
+  // Checkouts whose success or a revocation arrived but was never applied:
+  // pending/expired invoices, and rows a refund or chargeback reached before
+  // payment.success did — then the row is neither pending nor expired and the
+  // payment id is the only link to its subscription.
+  const unapplied = db.select({ id: payments.id, providerId: payments.providerPaymentId }).from(payments)
     .where(and(
       eq(payments.kind, 'checkout'),
-      inArray(payments.status, ['pending', 'expired']),
+      inArray(payments.status, ['pending', 'expired', 'refunded', 'chargeback']),
       isNotNull(payments.providerPaymentId),
       isNotNull(payments.userId),
-      gte(payments.createdAt, now - RECONCILE_LOOKBACK_MS),
+      isNull(payments.providerSubscriptionId),
+      or(
+        gte(payments.createdAt, now - RECONCILE_LOOKBACK_MS),
+        // A revocation may reach an old checkout; its arrival time is recent.
+        and(inArray(payments.status, ['refunded', 'chargeback']),
+          gte(payments.lastEventAt, now - RECONCILE_LOOKBACK_MS)),
+      ),
     )).all()
-  for (const { id, providerId } of unconfirmed) {
+  for (const { id, providerId } of unapplied) {
     try {
       await reconcileFirstPayment(id, providerId!, now)
     }
@@ -774,5 +844,5 @@ export async function reconcileSubscriptions(now = Date.now()): Promise<{ checke
       console.error(`[billing] reconcile payment ${providerId} failed:`, err instanceof Error ? err.message : err)
     }
   }
-  return { checked: open.length + unconfirmed.length, failed }
+  return { checked: open.length + unapplied.length, failed }
 }
