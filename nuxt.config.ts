@@ -1,4 +1,5 @@
 import tailwindcss from '@tailwindcss/vite'
+import { LEGAL_PUBLISHED, LEGAL_ROUTES } from './shared/legal'
 
 // ─── SEO constants ───────────────────────────────────────────────────────────
 // The app is a client-rendered SPA (ssr: false), so crawlers only ever see the
@@ -27,7 +28,7 @@ const PRIVATE_ROUTES = [
 ]
 
 const noindexHeaders = Object.fromEntries(
-  PRIVATE_ROUTES.map(route => [route, { headers: { 'X-Robots-Tag': 'noindex, nofollow' } }]),
+  [...PRIVATE_ROUTES, ...(LEGAL_PUBLISHED ? [] : LEGAL_ROUTES)].map(route => [route, { headers: { 'X-Robots-Tag': 'noindex, nofollow' } }]),
 )
 
 export default defineNuxtConfig({

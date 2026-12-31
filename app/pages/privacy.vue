@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { LEGAL_PUBLISHED } from '#shared/legal'
 import { PLUS_API, type PlusPublicResponse } from '#shared/plus'
 
 definePageMeta({ layout: false })
@@ -6,8 +7,8 @@ definePageMeta({ layout: false })
 const { t, locale, setLocale } = useI18n()
 useHead({
   title: computed(() => `${t('legal.privacy.title')} — Daylik`),
-  link: [{ rel: 'canonical', href: 'https://dayliker.com/privacy' }],
 })
+useLegalHead('/privacy')
 
 const { data: plus } = useFetch<PlusPublicResponse>(PLUS_API.public.path, { lazy: true })
 const sections = computed(() => (['account', 'assistant', 'billing', 'backups'] as const).map(key => ({
@@ -40,7 +41,7 @@ const details = computed(() => [
     </header>
 
     <main class="mx-auto w-full max-w-[760px] space-y-8 px-6 py-10 text-[15px] leading-[1.65]">
-      <p class="rounded-md border-2 border-destructive px-4 py-3 font-semibold text-destructive">{{ t('legal.draft') }}</p>
+      <p v-if="!LEGAL_PUBLISHED" class="rounded-md border-2 border-destructive px-4 py-3 font-semibold text-destructive">{{ t('legal.draft') }}</p>
       <h1 class="text-title font-semibold">{{ t('legal.privacy.title') }}</h1>
       <section v-for="section in sections" :key="section.title" class="space-y-2">
         <h2 class="section-title">{{ section.title }}</h2>
