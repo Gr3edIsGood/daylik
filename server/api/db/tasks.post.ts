@@ -1,6 +1,6 @@
 import { db }            from '../../db/index'
 import { tasks, projects, users, pushSubscriptions } from '../../db/schema'
-import { eq, and, or, isNull, lt } from 'drizzle-orm'
+import { eq, and, or, isNull, lt, sql } from 'drizzle-orm'
 import { sendNotification, setVapidDetails } from 'web-push'
 import { getProjectPermission, getProjectUserIds } from '../../utils/permissions'
 
@@ -76,11 +76,13 @@ export default defineEventHandler(async (event) => {
       if (rest[k] !== undefined) data[k] = rest[k]
     }
 
-    // A numbered write may only land if no newer write was recorded on this
-    // task. Only it sets write_seq; unnumbered edits (forms, status toggles)
-    // keep the old last-arrival path and leave the recorded number alone.
+    // Every edit takes a place in the task's server-side write order. A
+    // numbered write lands only if its number is higher than the recorded
+    // one and records it; an unnumbered edit (form, status toggle, old build)
+    // applies as the newest write and advances the recorded number itself, so
+    // a later arriving numbered request with an older number cannot overwrite it.
     let seq: number | undefined
-    if (writeSeq !== undefined && writeSeq !== null) {
+    if (writeSeq !== undefined) {
       if (typeof writeSeq !== 'number' || !Number.isSafeInteger(writeSeq) || writeSeq < 1) {
         throw createError({ statusCode: 400, message: 'Invalid write sequence' })
       }
@@ -122,18 +124,22 @@ export default defineEventHandler(async (event) => {
       notifyTimes: data.notifyTimes !== undefined
         ? (Array.isArray(data.notifyTimes) && data.notifyTimes.length ? JSON.stringify(data.notifyTimes) : null)
         : undefined,
-      ...(seq !== undefined ? { writeSeq: seq } : {}),
+      writeSeq: seq !== undefined ? seq : sql`coalesce(${tasks.writeSeq}, 0) + 1`,
       updatedAt: now,
     }).where(guard).run()
 
-    // A stale numbered write changed nothing: report it without announcing a
-    // change, the client re-reads the task instead of showing «Saved».
-    if (seq !== undefined && result.changes === 0) return { ok: true, applied: false }
+    const recordedSeq = () =>
+      db.select({ writeSeq: tasks.writeSeq }).from(tasks).where(eq(tasks.id, id)).get()?.writeSeq ?? 0
+
+    // A stale numbered write changed nothing: report it with the recorded
+    // number and no broadcast, so the client re-reads the task instead of
+    // showing «Saved» and knows the number its next write must beat.
+    if (seq !== undefined && result.changes === 0) return { ok: true, applied: false, writeSeq: recordedSeq() }
 
     for (const uid of new Set([...getProjectUserIds(data.projectId ?? task.projectId), ...getProjectUserIds(task.projectId)])) {
       broadcastSync(uid, 'tasks')
     }
-    return { ok: true, applied: true }
+    return { ok: true, applied: true, writeSeq: seq !== undefined ? seq : recordedSeq() }
   }
 
   // ── ADD — need at least 'edit' permission ─────────────────────────────────

@@ -538,34 +538,113 @@ export function useAssistant() {
     draft.value = draft.value.map(a => (a.id === id ? { ...a, ...patch } as DraftAction : a))
   }
 
+  const WRITE_TASK_FIELDS = ['title', 'description', 'status', 'priority', 'dueDate', 'dueTime', 'projectId', 'labels', 'notifyTimes', 'recurrence'] as const
+
+  function taskField(task: Task, key: string): unknown {
+    switch (key) {
+      case 'title': return task.title
+      case 'description': return task.description
+      case 'status': return task.status
+      case 'priority': return task.priority
+      case 'dueDate': return task.dueDate
+      case 'dueTime': return task.dueTime
+      case 'projectId': return task.projectId
+      case 'labels': return task.labels
+      case 'notifyTimes': return task.notifyTimes
+      case 'recurrence': return task.recurrence
+      default: return undefined
+    }
+  }
+
+  /** Optional fields read as null (the server stores them so); arrays by value. */
+  function writeValue(key: string, value: unknown): unknown {
+    if (key === 'labels' || key === 'notifyTimes') return JSON.stringify(value ?? [])
+    if (key === 'description' || key === 'dueDate' || key === 'dueTime' || key === 'recurrence') return value ?? null
+    return value === undefined ? null : value
+  }
+
+  function fieldsEqual(task: Task, key: string, want: unknown): boolean {
+    return JSON.stringify(writeValue(key, taskField(task, key))) === JSON.stringify(writeValue(key, want))
+  }
+
   /**
    * Raises the card's write number and saves it before the request goes out,
    * so a reload cannot resend the number the server has already recorded.
-   * A record saved by an older build has no number and starts at 1.
+   * The number must beat the server's recorded number: the task in the store
+   * (carrying `writeSeq` from the last response or a refresh) is the floor,
+   * the persisted card counter keeps an older record without a number at 1.
    */
-  function nextWriteSeq(actionId: string): number {
+  function nextWriteSeq(actionId: string, taskId?: string): number {
     const pending = writeKeys.value.get(actionId)
-    const seq = (typeof pending?.seq === 'number' && Number.isSafeInteger(pending.seq) ? pending.seq : 0) + 1
+    const local = typeof pending?.seq === 'number' && Number.isSafeInteger(pending.seq) ? pending.seq : 0
+    const server = taskId ? tasksStore.byId?.(taskId)?.writeSeq ?? 0 : 0
+    const seq = Math.max(local, typeof server === 'number' && Number.isSafeInteger(server) ? server : 0) + 1
     writeKeys.value = new Map(writeKeys.value).set(actionId, { ...pending, seq })
     persist()
     return seq
   }
 
   /**
-   * Sends one numbered task update. `applied: false` means a newer write is
-   * already recorded on the task: the card is not saved, the store has pulled
-   * the actual value, and the edit is retried with a higher number — last
-   * edit wins. A few losses in a row leave the card in the draft instead of
-   * showing «Saved» over a value the server does not hold.
+   * After a refusal the server's number is the truth: the card counter moves
+   * up to it, so the next attempt or edit starts above it instead of losing
+   * forever with a stale number.
+   */
+  function syncWriteSeq(actionId: string, serverSeq: number | null | undefined): void {
+    if (typeof serverSeq !== 'number' || !Number.isSafeInteger(serverSeq) || serverSeq < 1) return
+    const pending = writeKeys.value.get(actionId)
+    const local = typeof pending?.seq === 'number' && Number.isSafeInteger(pending.seq) ? pending.seq : 0
+    if (serverSeq <= local) return
+    writeKeys.value = new Map(writeKeys.value).set(actionId, { ...pending, seq: serverSeq })
+    persist()
+  }
+
+  /**
+   * Sends one numbered task update without ever resending an outdated
+   * payload. On `applied: false` the store has already re-read the task: the
+   * card counter is synced to the server's number, an intent the task already
+   * holds counts as saved, and otherwise the edit is replayed once — only if
+   * every field it touches still holds its pre-request value, so nothing
+   * newer is overwritten — with the next server number. Anything else leaves
+   * the card in the draft with an error instead of «Saved».
    */
   async function writeTaskUpdate(actionId: string, taskId: string, data: Partial<Task>, idempotencyKey?: string): Promise<void> {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const seq = nextWriteSeq(actionId)
+    const keys = Object.keys(data)
+    const before = tasksStore.byId?.(taskId)
+    const base: Record<string, unknown> = {}
+    if (before) for (const key of keys) base[key] = taskField(before, key)
+
+    const send = async (): Promise<'ok' | 'stale' | 'aborted'> => {
+      const seq = nextWriteSeq(actionId, taskId)
       const outcome = await tasksStore.update(taskId, data, { idempotencyKey, writeSeq: seq })
-      if (outcome !== false && outcome !== 'stale') return
-      if (outcome === false) throw new Error('the task update was superseded by a newer one in this tab')
+      if (outcome === false) return 'aborted'
+      if (outcome === 'stale') return 'stale'
+      return 'ok'
     }
-    throw new Error('the task write kept losing to a newer write')
+
+    const first = await send()
+    if (first === 'ok') return
+    // Superseded by a newer update of the same task in this tab: no retry.
+    if (first === 'aborted') throw new Error('the task update was superseded by a newer one in this tab')
+
+    // Stale: the store has already re-read the task. Sync the card counter
+    // with the server's number, then decide what the refusal means.
+    const actual = tasksStore.byId?.(taskId)
+    syncWriteSeq(actionId, actual?.writeSeq)
+    if (!actual) throw new Error('the task changed while the edit was in flight')
+    // Every field the edit touches already holds the wanted value: the intent
+    // is on the task, the card counts as saved.
+    if (Object.entries(data).every(([key, want]) => fieldsEqual(actual, key, want))) return
+    // Safe replay: every touched field still holds its pre-request value, so
+    // the same intent cannot overwrite anything newer — send it once with the
+    // next server number. Otherwise the edit loses to a newer write and the
+    // card stays in the draft with an error, actual value already in the store.
+    if (before === undefined || !keys.every(key => fieldsEqual(actual, key, base[key]))) {
+      throw new Error('the task changed while the edit was in flight')
+    }
+    const replay = await send()
+    if (replay === 'ok') return
+    syncWriteSeq(actionId, tasksStore.byId?.(taskId)?.writeSeq)
+    throw new Error('the task changed while the edit was in flight')
   }
 
   async function applyOne(action: DraftAction, createdProjects: Map<string, string>) {

@@ -64,6 +64,8 @@ const counters = vi.hoisted(() => ({
   updateTask: vi.fn<(id: string, data: Record<string, unknown>, options?: { idempotencyKey?: string; writeSeq?: number }) => Promise<unknown>>(),
   /** Set by a test that keeps created projects in its SQLite. */
   addProject: undefined as undefined | ((data: { name: string }) => Promise<{ id: string }>),
+  /** The task the (mocked) store holds for an id; taskEndpoint() wires it to its SQLite. */
+  taskById: undefined as undefined | ((id: string) => unknown),
 }))
 
 vi.mock('../app/stores/projects', () => ({
@@ -88,6 +90,7 @@ vi.mock('../app/stores/tasks', () => ({
       if (res && typeof res === 'object' && 'applied' in res && res.applied === false) return 'stale'
       return res
     },
+    byId: (id: string) => counters.taskById?.(id),
   }),
 }))
 vi.mock('../app/stores/routines', () => ({ useRoutinesStore: () => ({}) }))
@@ -352,14 +355,25 @@ async function taskEndpoint() {
       VALUES ('inbox','u1','Inbox','',''), ('inbox-u1','u1','Inbox','',''), ('inbox-u2','u2','Inbox','',''),
         ('project-1','u1','Office','',''), ('p-office','u1','Office','',''), ('p-home','u1','Home','',''), ('p-gone','u1','Gone','',''),
         ('p-away','u1','Away','','')`)
+    // The store's view of a task, as `GET /api/db/tasks` returns it (writeSeq included).
+    const taskOf = (id: string) => {
+      const row = sql.prepare(`SELECT id, user_id AS userId, project_id AS projectId, title, description, status, priority,
+        due_date AS dueDate, due_time AS dueTime, labels, notify_times AS notifyTimes, recurrence, write_seq AS writeSeq,
+        created_at AS createdAt, updated_at AS updatedAt FROM tasks WHERE id = ?`).get(id) as Record<string, unknown> | undefined
+      if (!row) return undefined
+      return { ...row, labels: row.labels ? JSON.parse(row.labels as string) : [], notifyTimes: row.notifyTimes ? JSON.parse(row.notifyTimes as string) : [] }
+    }
+    counters.taskById = taskOf
     return {
       // Through JSON, as over HTTP: values that don't serialize are dropped, not passed on.
       post: (body: unknown, userId = 'u1') => post({ body: JSON.parse(JSON.stringify(body)), userId } as Parameters<typeof post>[0]),
       titles: () => sql.prepare('SELECT title FROM tasks ORDER BY rowid').pluck().all(),
       idOf: (title: string) => sql.prepare('SELECT id FROM tasks WHERE title = ?').pluck().get(title) as string,
       rows: () => sql.prepare('SELECT title, project_id AS projectId, due_date AS dueDate, due_time AS dueTime, priority FROM tasks ORDER BY rowid').all(),
+      task: taskOf,
+      seqOf: (id: string) => sql.prepare('SELECT write_seq FROM tasks WHERE id = ?').pluck().get(id),
       sql,
-      close: () => sql.close(),
+      close: () => { counters.taskById = undefined; sql.close() },
     }
   }
   catch (err) {
@@ -403,9 +417,9 @@ describe('numbered task updates', () => {
       const id = endpoint.idOf('T')
 
       const newer = await endpoint.post({ _action: 'update', id, writeSeq: 2, title: 'Newer' })
-      expect(newer).toEqual({ ok: true, applied: true })
+      expect(newer).toEqual({ ok: true, applied: true, writeSeq: 2 })
       const stale = await endpoint.post({ _action: 'update', id, writeSeq: 1, title: 'Stale' })
-      expect(stale).toEqual({ ok: true, applied: false })
+      expect(stale).toEqual({ ok: true, applied: false, writeSeq: 2 })
       expect(endpoint.rows()[0]).toMatchObject({ title: 'Newer' })
     }
     finally {
@@ -424,37 +438,55 @@ describe('numbered task updates', () => {
 
       // The key of another task must not let a write through.
       expect(await endpoint.post({ _action: 'update', id: keyed, writeSeq: 1, idempotencyKey: 'other-key', title: 'X' }))
-        .toEqual({ ok: true, applied: false })
+        .toEqual({ ok: true, applied: false, writeSeq: 0 })
       expect(endpoint.rows()[0]).toMatchObject({ title: 'Keyed' })
       // Equal numbers lose too: only a strictly higher one wins.
       expect(await endpoint.post({ _action: 'update', id: keyed, writeSeq: 1, idempotencyKey: 'card-key', title: 'X' }))
-        .toEqual({ ok: true, applied: true })
+        .toEqual({ ok: true, applied: true, writeSeq: 1 })
       expect(await endpoint.post({ _action: 'update', id: keyed, writeSeq: 1, idempotencyKey: 'card-key', title: 'Y' }))
-        .toEqual({ ok: true, applied: false })
+        .toEqual({ ok: true, applied: false, writeSeq: 1 })
 
       // An unkeyed task compares by number alone.
-      expect(await endpoint.post({ _action: 'update', id: plain, writeSeq: 3, title: 'Three' })).toEqual({ ok: true, applied: true })
-      expect(await endpoint.post({ _action: 'update', id: plain, writeSeq: 2, title: 'Two' })).toEqual({ ok: true, applied: false })
+      expect(await endpoint.post({ _action: 'update', id: plain, writeSeq: 3, title: 'Three' })).toEqual({ ok: true, applied: true, writeSeq: 3 })
+      expect(await endpoint.post({ _action: 'update', id: plain, writeSeq: 2, title: 'Two' })).toEqual({ ok: true, applied: false, writeSeq: 3 })
     }
     finally {
       endpoint.close()
     }
   })
 
-  it('applies an unnumbered edit and leaves the recorded number alone', async () => {
+  it('a delayed numbered chat edit loses to an unnumbered form edit', async () => {
+    vi.resetModules()
+    const endpoint = await taskEndpoint()
+    try {
+      await endpoint.post({ title: 'FormRace' })
+      const id = endpoint.idOf('FormRace')
+      // The form saves first, without a number of its own.
+      expect(await endpoint.post({ _action: 'update', id, title: 'form-newer' })).toEqual({ ok: true, applied: true, writeSeq: 1 })
+      // The delayed chat request carries the older number and loses.
+      expect(await endpoint.post({ _action: 'update', id, writeSeq: 1, title: 'chat-older' })).toEqual({ ok: true, applied: false, writeSeq: 1 })
+      expect(endpoint.rows()[0]).toMatchObject({ title: 'form-newer' })
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('an unnumbered edit lands as the newest write and advances the recorded number', async () => {
     vi.resetModules()
     const endpoint = await taskEndpoint()
     try {
       await endpoint.post({ title: 'T' })
       const id = endpoint.idOf('T')
-      expect(await endpoint.post({ _action: 'update', id, writeSeq: 5, title: 'Five' })).toEqual({ ok: true, applied: true })
+      expect(await endpoint.post({ _action: 'update', id, writeSeq: 5, title: 'Five' })).toEqual({ ok: true, applied: true, writeSeq: 5 })
 
-      expect(await endpoint.post({ _action: 'update', id, title: 'Later' })).toEqual({ ok: true, applied: true })
-      const seq = endpoint.sql.prepare('SELECT write_seq FROM tasks WHERE id = ?').pluck().get(id)
-      expect(seq).toBe(5)
-      // The older numbered write still loses after the unnumbered one.
-      expect(await endpoint.post({ _action: 'update', id, writeSeq: 4, title: 'Older' })).toEqual({ ok: true, applied: false })
+      // The form edit has no number of its own: the server puts it after
+      // everything recorded, so a later delayed numbered request loses.
+      expect(await endpoint.post({ _action: 'update', id, title: 'Later' })).toEqual({ ok: true, applied: true, writeSeq: 6 })
+      expect(endpoint.seqOf(id)).toBe(6)
+      expect(await endpoint.post({ _action: 'update', id, writeSeq: 5, title: 'Older' })).toEqual({ ok: true, applied: false, writeSeq: 6 })
       expect(endpoint.rows()[0]).toMatchObject({ title: 'Later' })
+      expect(await endpoint.post({ _action: 'update', id, writeSeq: 7, title: 'Newest' })).toEqual({ ok: true, applied: true, writeSeq: 7 })
     }
     finally {
       endpoint.close()
@@ -469,6 +501,8 @@ describe('numbered task updates', () => {
       const id = endpoint.idOf('T')
       await expect(endpoint.post({ _action: 'update', id, writeSeq: 0, title: 'X' })).rejects.toMatchObject({ statusCode: 400 })
       await expect(endpoint.post({ _action: 'update', id, writeSeq: 1.5, title: 'X' })).rejects.toMatchObject({ statusCode: 400 })
+      await expect(endpoint.post({ _action: 'update', id, writeSeq: null, title: 'X' })).rejects.toMatchObject({ statusCode: 400 })
+      await expect(endpoint.post({ _action: 'update', id, writeSeq: '2', title: 'X' })).rejects.toMatchObject({ statusCode: 400 })
       expect(endpoint.rows()[0]).toMatchObject({ title: 'T' })
     }
     finally {
@@ -999,7 +1033,7 @@ describe('assistant with Nuxt session already loaded', () => {
     expect(counters.task).toBe(1)
   })
 
-  it('raises the write number after the server reports the edit outdated, and then saves', async () => {
+  it('replays a stale edit over its untouched fields with the next server number', async () => {
     const endpoint = await taskEndpoint()
     try {
       await endpoint.post({ title: 'T' })
@@ -1038,12 +1072,16 @@ describe('assistant with Nuxt session already loaded', () => {
         seqs.push(options?.writeSeq as number)
         return { ok: true, applied: false }
       })
+      // One attempt, one safe replay with the next number, then the edit
+      // gives up: the card is never marked saved and the payload is never
+      // resent a third time to beat whatever the server now holds.
       expect(await chat.apply()).toBe(false)
       expect(chat.error.value).toBe('voice.error_apply')
       expect(chat.draft.value.map(a => a.id)).toEqual(['u1'])
-      expect(seqs).toEqual([1, 2, 3, 4, 5])
+      expect(endpoint.rows()[0]).toMatchObject({ title: 'T' })
+      expect(seqs).toEqual([1, 2])
       await vue.nextTick()
-      expect(JSON.parse(store.get(keyFor('u1'))!).keys).toEqual([['u1', expect.objectContaining({ seq: 5 })]])
+      expect(JSON.parse(store.get(keyFor('u1'))!).keys).toEqual([['u1', expect.objectContaining({ seq: 2 })]])
     }
     finally {
       endpoint.close()
@@ -1074,6 +1112,117 @@ describe('assistant with Nuxt session already loaded', () => {
       expect(await reopened.apply()).toBe(true)
       expect(seqs).toEqual([2])
       expect(endpoint.rows()[0]).toMatchObject({ title: 'T edited' })
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  /**
+   * FAIL-1 from the review: the form saves without a number, the delayed
+   * numbered chat request arrives later and must lose to it — in the database
+   * and in the chat, which must not show «Saved».
+   */
+  it('an unnumbered form edit wins over a delayed numbered chat edit', async () => {
+    vi.resetModules()
+    const endpoint = await taskEndpoint()
+    try {
+      await endpoint.post({ title: 'FormRace' })
+      const taskId = endpoint.idOf('FormRace')
+      const chat = await boot()
+      sendTurn.mockResolvedValue(reply({ type: 'update_task', id: 'u1', taskId, taskTitle: 'FormRace', changes: { title: 'chat-older' } }))
+      await chat.send('Rename it')
+
+      // The old tab still shows the task as it was when the edit was made.
+      let actual = endpoint.task(taskId)
+      counters.taskById = () => actual
+      // The form saves first: its unnumbered edit takes the next write number.
+      await endpoint.post({ _action: 'update', id: taskId, title: 'form-newer' })
+      expect(endpoint.seqOf(taskId)).toBe(1)
+
+      // The delayed chat request arrives afterwards and loses.
+      counters.updateTask.mockImplementation(async (id, data, options) => {
+        const res = await endpoint.post({ _action: 'update', id, ...data, ...options })
+        if (res && typeof res === 'object' && 'applied' in res && res.applied === false) actual = endpoint.task(taskId)
+        return res
+      })
+      expect(await chat.apply()).toBe(false)
+      expect(chat.error.value).toBe('voice.error_apply')
+      expect(chat.draft.value.map(a => a.id)).toEqual(['u1'])
+      expect(endpoint.rows()[0]).toMatchObject({ title: 'form-newer' })
+      expect(endpoint.seqOf(taskId)).toBe(1)
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  /**
+   * FAIL-2 from the review: a newer numbered write is already recorded; the
+   * stale chat edit must not resend its old payload with a higher number.
+   */
+  it('a stale chat edit never replays its old payload over a newer write', async () => {
+    vi.resetModules()
+    const endpoint = await taskEndpoint()
+    try {
+      await endpoint.post({ title: 'T' })
+      const taskId = endpoint.idOf('T')
+      const chat = await boot()
+      sendTurn.mockResolvedValue(reply({ type: 'update_task', id: 'u1', taskId, taskTitle: 'T', changes: { title: 'old-delayed-seq1' } }))
+      await chat.send('Rename it')
+
+      // The old tab still shows the task as it was before the newer write.
+      let actual = endpoint.task(taskId)
+      counters.taskById = () => actual
+      await endpoint.post({ _action: 'update', id: taskId, writeSeq: 2, title: 'newer-seq2' })
+
+      const seqs: number[] = []
+      counters.updateTask.mockImplementation(async (id, data, options) => {
+        seqs.push(options?.writeSeq as number)
+        const res = await endpoint.post({ _action: 'update', id, ...data, ...options })
+        if (res && typeof res === 'object' && 'applied' in res && res.applied === false) actual = endpoint.task(taskId)
+        return res
+      })
+      expect(await chat.apply()).toBe(false)
+      expect(chat.error.value).toBe('voice.error_apply')
+      expect(chat.draft.value.map(a => a.id)).toEqual(['u1'])
+      expect(seqs).toEqual([1])
+      expect(endpoint.rows()[0]).toMatchObject({ title: 'newer-seq2' })
+      expect(endpoint.seqOf(taskId)).toBe(2)
+      // The card counter synced with the server's number out of the refusal.
+      await vue.nextTick()
+      expect(JSON.parse(store.get(keyFor('u1'))!).keys).toEqual([['u1', expect.objectContaining({ seq: 2 })]])
+
+      // The synced counter makes the next explicit apply win in one request.
+      counters.updateTask.mockImplementation(async (id, data, options) => endpoint.post({ _action: 'update', id, ...data, ...options }))
+      expect(await chat.apply()).toBe(true)
+      expect(endpoint.rows()[0]).toMatchObject({ title: 'old-delayed-seq1' })
+      expect(endpoint.seqOf(taskId)).toBe(3)
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  /** A stale edit whose fields nobody touched is replayed once, keeping the changes made elsewhere. */
+  it('replays a stale edit when its fields are untouched and keeps the changes made elsewhere', async () => {
+    vi.resetModules()
+    const endpoint = await taskEndpoint()
+    try {
+      await endpoint.post({ title: 'T' })
+      const taskId = endpoint.idOf('T')
+      const chat = await boot()
+      sendTurn.mockResolvedValue(reply({ type: 'update_task', id: 'u1', taskId, taskTitle: 'T', changes: { title: 'T edited' } }))
+      await chat.send('Rename it')
+
+      // Another client changes a field this edit does not touch.
+      await endpoint.post({ _action: 'update', id: taskId, dueDate: '2027-03-03', priority: 'high' })
+      expect(endpoint.seqOf(taskId)).toBe(1)
+
+      counters.updateTask.mockImplementation(async (id, data, options) => endpoint.post({ _action: 'update', id, ...data, ...options }))
+      expect(await chat.apply()).toBe(true)
+      expect(endpoint.rows()[0]).toMatchObject({ title: 'T edited', dueDate: '2027-03-03', priority: 'high' })
+      expect(endpoint.seqOf(taskId)).toBe(2)
     }
     finally {
       endpoint.close()
@@ -1203,9 +1352,9 @@ describe('lost replies in every short chain', () => {
       if (mode === 'LC' && !fired) { fired = true; throw new Error('create reply lost') }
       return task
     })
-    counters.updateTask.mockImplementation(async (id, data) => {
+    counters.updateTask.mockImplementation(async (id, data, options) => {
       if (mode === 'FB' && !fired) { fired = true; throw new Error('offline') }
-      await endpoint.post({ _action: 'update', id, ...data })
+      await endpoint.post({ _action: 'update', id, ...data, ...options })
       if (mode === 'LU' && !fired) { fired = true; throw new Error('update reply lost') }
     })
     const rowsOf = (tag: string) => sql.rows.all(tag) as Array<Required<Values> & { id: string }>
