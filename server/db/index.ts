@@ -254,3 +254,86 @@ sqlite.exec(`
   -- Every read is "this user's rows for a month range", so index the pair.
   CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
 `)
+
+// ─── Daylik+ tables (added in v5) ────────────────────────────────────────────
+if (!existingCols('users').includes('trial_started_at')) {
+  sqlite.exec(`ALTER TABLE users ADD COLUMN trial_started_at INTEGER`)
+}
+
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS ai_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_user_created ON ai_usage(user_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    status TEXT NOT NULL,
+    currency TEXT,
+    period_ends_at INTEGER NOT NULL,
+    last_event_at INTEGER,
+    cancelled_at INTEGER,
+    ended_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_subscriptions_user ON subscriptions(user_id);
+
+  CREATE TABLE IF NOT EXISTS payments (
+    id TEXT PRIMARY KEY,
+    provider_payment_id TEXT UNIQUE,
+    user_id TEXT,
+    provider_subscription_id TEXT,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    currency TEXT,
+    amount_minor INTEGER,
+    buyer_email TEXT,
+    expires_at INTEGER,
+    period_ends_at INTEGER,
+    last_event_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id);
+  CREATE INDEX IF NOT EXISTS idx_payments_subscription ON payments(provider_subscription_id);
+  -- At most one open checkout per user: two quick clicks cannot both create an invoice.
+  CREATE UNIQUE INDEX IF NOT EXISTS ux_payments_user_pending_checkout
+    ON payments(user_id) WHERE kind = 'checkout' AND status = 'pending';
+
+  CREATE TABLE IF NOT EXISTS billing_events (
+    event_id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    provider_payment_id TEXT,
+    provider_subscription_id TEXT,
+    occurred_at INTEGER,
+    received_at INTEGER NOT NULL,
+    processed_at INTEGER,
+    error TEXT,
+    payload TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS backups (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    storage_key TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL,
+    is_safety INTEGER NOT NULL DEFAULT 0,
+    format_version INTEGER NOT NULL,
+    size_bytes INTEGER,
+    sha256 TEXT,
+    counts TEXT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_backups_user_created ON backups(user_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_backups_expires ON backups(expires_at);
+`)
+// Payments recorded before this column have no period; refunds then leave the subscription's own period in place.
+if (!existingCols('payments').includes('period_ends_at')) {
+  sqlite.exec(`ALTER TABLE payments ADD COLUMN period_ends_at INTEGER`)
+}

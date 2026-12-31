@@ -44,6 +44,8 @@ vi.stubGlobal('shallowRef', shallowRefStub)
 vi.stubGlobal('toRaw', toRawStub)
 vi.stubGlobal('watch', watchStub)
 vi.stubGlobal('effectScope', effectScopeStub)
+// Daylik+ refreshes its status when a surface mounts; persistence tests don't care.
+vi.stubGlobal('onMounted', () => {})
 
 /** Drains queued persistence/account watchers, as the Vue scheduler would. */
 function flushWatchers() {

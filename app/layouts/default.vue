@@ -7,6 +7,7 @@ import { useContactsStore } from '~/stores/contacts'
 import { useLibraryStore }  from '~/stores/library'
 import { useFinanceStore }  from '~/stores/finance'
 import { SUPPORTED_CURRENCIES } from '~/lib/money'
+import { pendingPlusPayment } from '~/lib/plusPayment'
 
 const projectsStore = useProjectsStore()
 const tasksStore    = useTasksStore()
@@ -46,6 +47,12 @@ watch(showVoice, (open) => {
 
 // Real-time cross-device sync
 useSync()
+
+// While a just-started payment is pending, open settings so the Daylik+ section
+// can wait for the server to confirm it. The provider's return URL is not trusted.
+watch(loggedIn, (logged) => {
+  if (logged && pendingPlusPayment()) showSettings.value = true
+}, { immediate: true })
 
 // Passkeys are only visible inside the sheet — fetch when it opens rather than
 // on layout mount, so logged-out visitors never hit the endpoint.
@@ -171,6 +178,8 @@ watch(() => navConfig.value.showFinance, (on) => {
         </UiSheetHeader>
 
         <div class="overflow-y-auto flex-1 space-y-6 py-4 pr-1">
+
+          <DaylikPlusSettings v-if="loggedIn" @restored="hydrateAll" />
 
           <!-- Theme -->
           <div>

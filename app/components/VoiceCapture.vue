@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowUp, Check, LoaderCircle, MessageCircleQuestion, Mic, Pencil, Square } from '@lucide/vue'
 import { ASSISTANT_LIMITS } from '#shared/assistant'
+import { PLUS_LIMITS } from '#shared/plus'
 import { SpeechError, type SpeechErrorCode } from '~/composables/useSpeech'
 import {
   asrDownloadBytes,
@@ -25,7 +26,8 @@ const emit = defineEmits<{ done: []; cancel: [] }>()
 
 const { t, locale } = useI18n()
 const assistant = useAssistant()
-const { phase, messages, draft, selected, error, needsAnswer, missingAccount, canApply, selectedCount, canUndo } = assistant
+const { phase, messages, draft, selected, error, limitResetAt, trialAvailable, needsAnswer, missingAccount, canApply, selectedCount, canUndo } = assistant
+const { showSettings } = useAppState()
 const speech = useSpeech()
 const { recording, recognizing: transcribing, seconds } = speech
 
@@ -52,10 +54,25 @@ const elapsed = computed(() => {
 
 /** Assistant failures where resending the same text can succeed (it stays in the composer). */
 const RETRYABLE_ERRORS = new Set(['voice.error_assistant', 'voice.error_busy'])
+/** Daylik+ access failures; the text stays in the composer until access returns. */
+const PLUS_ERRORS = new Set(['voice.error_plus_required', 'voice.error_plus_limit'])
+
+function formatReset(iso: string) {
+  const date = new Date(iso)
+  const sameDay = date.toDateString() === new Date().toDateString()
+  const options: Intl.DateTimeFormatOptions = sameDay
+    ? { hour: '2-digit', minute: '2-digit' }
+    : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
+  if (!sameDay && date.getFullYear() !== new Date().getFullYear()) options.year = 'numeric'
+  return new Intl.DateTimeFormat(locale.value, options).format(date)
+}
 
 const errorText = computed(() => {
   if (speechError.value) return t(`voice.speech_error.${speechError.value}`)
-  if (error.value && RETRYABLE_ERRORS.has(error.value)) return t(error.value)
+  if (error.value === 'voice.error_plus_limit' && limitResetAt.value) {
+    return t('voice.error_plus_limit_at', { time: formatReset(limitResetAt.value) })
+  }
+  if (error.value && (RETRYABLE_ERRORS.has(error.value) || PLUS_ERRORS.has(error.value))) return t(error.value)
   // An interrupted turn keeps its text in the composer — shown, never retried automatically.
   if (error.value === 'voice.error_interrupted') return t('voice.error_interrupted')
   return null
@@ -441,7 +458,18 @@ onBeforeUnmount(() => {
           >
             {{ t('common.try_again') }}
           </UiButton>
+          <UiButton
+            v-else-if="!speechError && error && PLUS_ERRORS.has(error)"
+            variant="outline"
+            class="h-10 shrink-0"
+            @click="showSettings = true"
+          >
+            {{ t('voice.open_plus') }}
+          </UiButton>
         </div>
+        <p v-else-if="trialAvailable" class="text-xs text-muted-foreground">
+          {{ t('voice.trial_hint', { days: PLUS_LIMITS.trialMs / 86_400_000 }) }}
+        </p>
 
         <!-- Composer -->
         <form v-if="!listening" class="flex items-end gap-2" @submit.prevent="submit()">
