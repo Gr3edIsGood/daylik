@@ -88,7 +88,19 @@ const applied   = ref(new Set<string>())
  * Keyed by draft id in a Map — ids come from the model, and a plain object would find
  * inherited names such as `constructor` or `__proto__`.
  */
-interface PendingWrite { key: string; sent?: string; updated?: string[] }
+interface PendingWrite {
+  /** The idempotency key of the task create; absent for a plain update card. */
+  key?: string
+  /** The card as the create first sent it; absent until the first send is known to have left. */
+  sent?: string
+  /** Fields a retried create may still have to bring into the task. */
+  updated?: string[]
+  /**
+   * The number of the last update sent for this card, raised and saved before
+   * the request so a reload cannot reuse a number the server has recorded.
+   */
+  seq?: number
+}
 const writeKeys = ref(new Map<string, PendingWrite>())
 /** Task card fields a retried create may still have to bring into the task. */
 const RETRY_FIELDS = ['title', 'description', 'priority', 'dueDate', 'dueTime', 'notifyMins', 'projectId'] as const
@@ -231,8 +243,10 @@ function hydrate(id: string) {
   applied.value = new Set(Array.isArray(saved.applied) ? saved.applied.filter(s => typeof s === 'string') : [])
   writeKeys.value = new Map(Array.isArray(saved.keys)
     ? saved.keys.filter((e): e is [string, PendingWrite] => Array.isArray(e) && typeof e[0] === 'string'
-      && typeof e[1]?.key === 'string' && (e[1].sent === undefined || typeof e[1].sent === 'string')
-      && (e[1].updated === undefined || (Array.isArray(e[1].updated) && e[1].updated.every(f => typeof f === 'string'))))
+      && (e[1]?.key === undefined || typeof e[1].key === 'string')
+      && (e[1].sent === undefined || typeof e[1].sent === 'string')
+      && (e[1].updated === undefined || (Array.isArray(e[1].updated) && e[1].updated.every(f => typeof f === 'string')))
+      && (e[1].seq === undefined || (typeof e[1].seq === 'number' && Number.isSafeInteger(e[1].seq) && e[1].seq >= 1)))
     : [])
   composer.value = typeof saved.composer === 'string' ? saved.composer : ''
   error.value = saved.interrupted ? 'voice.error_interrupted' : null
@@ -490,6 +504,36 @@ export function useAssistant() {
     draft.value = draft.value.map(a => (a.id === id ? { ...a, ...patch } as DraftAction : a))
   }
 
+  /**
+   * Raises the card's write number and saves it before the request goes out,
+   * so a reload cannot resend the number the server has already recorded.
+   * A record saved by an older build has no number and starts at 1.
+   */
+  function nextWriteSeq(actionId: string): number {
+    const pending = writeKeys.value.get(actionId)
+    const seq = (typeof pending?.seq === 'number' && Number.isSafeInteger(pending.seq) ? pending.seq : 0) + 1
+    writeKeys.value = new Map(writeKeys.value).set(actionId, { ...pending, seq })
+    persist()
+    return seq
+  }
+
+  /**
+   * Sends one numbered task update. `applied: false` means a newer write is
+   * already recorded on the task: the card is not saved, the store has pulled
+   * the actual value, and the edit is retried with a higher number — last
+   * edit wins. A few losses in a row leave the card in the draft instead of
+   * showing «Saved» over a value the server does not hold.
+   */
+  async function writeTaskUpdate(actionId: string, taskId: string, data: Partial<Task>, idempotencyKey?: string): Promise<void> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const seq = nextWriteSeq(actionId)
+      const outcome = await tasksStore.update(taskId, data, { idempotencyKey, writeSeq: seq })
+      if (outcome !== false && outcome !== 'stale') return
+      if (outcome === false) throw new Error('the task update was superseded by a newer one in this tab')
+    }
+    throw new Error('the task write kept losing to a newer write')
+  }
+
   async function applyOne(action: DraftAction, createdProjects: Map<string, string>) {
     const projectRef = (id: string | null | undefined) =>
       (id && (createdProjects.get(id) ?? projectsStore.items.find(p => p.id === id)?.id)) || projectsStore.inboxId || ''
@@ -562,7 +606,7 @@ export function useAssistant() {
           persist()
         }
         const task = await tasksStore.add(body, { idempotencyKey: pending?.key })
-        if (fields.length) await tasksStore.update(task.id, data as Partial<Task>)
+        if (fields.length) await writeTaskUpdate(action.id, task.id, data as Partial<Task>, pending?.key)
         return
       }
       case 'update_task': {
@@ -571,9 +615,9 @@ export function useAssistant() {
         const data = { ...fields } as Partial<Task>
         if (projectId !== undefined) data.projectId = projectRef(projectId)
         if (status && status !== 'done') data.status = status
-        if (Object.keys(data).length) await tasksStore.update(action.taskId, data)
+        if (Object.keys(data).length) await writeTaskUpdate(action.id, action.taskId, data)
         // updateStatus spawns the next occurrence of a recurring task.
-        if (status === 'done') await tasksStore.updateStatus(action.taskId, 'done')
+        if (status === 'done') await writeTaskUpdate(action.id, action.taskId, { status: 'done' })
         return
       }
       case 'create_routine':

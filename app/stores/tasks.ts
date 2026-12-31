@@ -3,6 +3,19 @@ import { addMonths } from '#shared/dates'
 import { localDateKey } from '~/lib/money'
 import type { Task, TaskStatus } from '~/types'
 
+/**
+ * One in-flight update per task per tab: a newer update of the same task
+ * aborts the older request before it is superseded. The server still decides
+ * the final order, because a request already accepted there cannot be called
+ * back — hence the write sequence the numbered updates carry.
+ */
+const updateControllers = new Map<string, AbortController>()
+
+function isAborted(err: unknown, controller: AbortController): boolean {
+  if (controller.signal.aborted) return true
+  return err instanceof Error && err.name === 'AbortError'
+}
+
 function nextRecurrenceDate(dueDate: string | undefined, recurrence: string): string {
   const d = dueDate ? new Date(`${dueDate}T00:00:00`) : new Date()
   switch (recurrence) {
@@ -51,12 +64,47 @@ export const useTasksStore = defineStore('tasks', {
       return task
     },
 
-    async update(id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>) {
+    /** Re-reads the task list; a rejected stale write must not leave a stale card on screen. */
+    async refresh() {
+      this.items = await $fetch<Task[]>('/api/db/tasks')
+      this.loaded = true
+    },
+
+    /**
+     * Returns the write outcome: `true` applied, `false` aborted by a newer
+     * update of the same task in this tab, `'stale'` when the server reports
+     * the edit as outdated (`applied: false`). In the last two cases the card
+     * is not saved locally, and for `'stale'` the actual value is pulled from
+     * the server instead of being overwritten by this edit.
+     */
+    async update(id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>, options: { idempotencyKey?: string; writeSeq?: number } = {}): Promise<boolean | 'stale'> {
       const previousStatus = this.items.find((t) => t.id === id)?.status
-      await $fetch('/api/db/tasks', { method: 'POST', body: { _action: 'update', id, ...data } })
+      const controller = new AbortController()
+      updateControllers.get(id)?.abort()
+      updateControllers.set(id, controller)
+      let response: { applied?: boolean }
+      try {
+        response = await $fetch('/api/db/tasks', {
+          method: 'POST',
+          body:   { _action: 'update', id, ...data, ...options },
+          signal: controller.signal,
+        })
+      }
+      catch (err) {
+        if (!isAborted(err, controller)) throw err
+        // Superseded within this tab: the caller that replaced it owns the task now.
+        return false
+      }
+      finally {
+        if (updateControllers.get(id) === controller) updateControllers.delete(id)
+      }
+      if (response?.applied === false) {
+        await this.refresh()
+        return 'stale'
+      }
       const idx = this.items.findIndex((t) => t.id === id)
       const current = this.items[idx]
-      if (!current) return
+      if (!current) return true
       const task: Task = { ...current, ...data, updatedAt: new Date().toISOString() }
       this.items[idx] = task
       // Completing a recurring task → spawn next occurrence from the saved fields
@@ -74,10 +122,11 @@ export const useTasksStore = defineStore('tasks', {
           recurrence: task.recurrence,
         })
       }
+      return true
     },
 
-    async updateStatus(id: string, status: TaskStatus) {
-      await this.update(id, { status })
+    async updateStatus(id: string, status: TaskStatus): Promise<boolean | 'stale'> {
+      return this.update(id, { status })
     },
 
     async remove(id: string) {
