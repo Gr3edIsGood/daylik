@@ -6,7 +6,7 @@ import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateVAPIDKeys } from 'web-push'
 
 // server/db opens <cwd>/.data/daylik.db on import, so the server modules are
@@ -105,6 +105,10 @@ beforeEach(() => {
     httpRequest({ ...options, hostname: '127.0.0.1', port, agent: undefined }, callback)) as typeof https.request)
 })
 
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 describe('web push', () => {
   it('tells the project owner when a member adds a task', async () => {
     await tasksPost({ userId: MEMBER, body: { title: 'Buy milk', projectId: PROJECT } } as never)
@@ -115,6 +119,10 @@ describe('web push', () => {
   it('reminds about a task before it is due', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     vi.spyOn(globalThis, 'setInterval').mockImplementation((() => 0) as never)
+    // Noon local time, so "due in 2 min" never crosses midnight into another day.
+    // Only Date is faked: waitFor and the push request keep real timers.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 5, 1, 12, 0, 30))
     const pad2 = (n: number) => String(n).padStart(2, '0')
     const due = new Date(Date.now() + 2 * 60_000)
     const id = randomUUID()
