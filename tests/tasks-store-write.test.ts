@@ -30,7 +30,7 @@ afterEach(() => {
 describe('task store updates', () => {
   it('sends the write number and idempotency key with the update body', async () => {
     const store = useTasksStore()
-    store.items = [task()]
+    store.all = [task()]
     fetchMock.mockResolvedValue({ ok: true, applied: true })
 
     const outcome = await store.update('t1', { title: 'X' }, { idempotencyKey: 'card-key', writeSeq: 3 })
@@ -46,7 +46,7 @@ describe('task store updates', () => {
 
   it('aborts the older update when the same task is updated again in this tab', async () => {
     const store = useTasksStore()
-    store.items = [task()]
+    store.all = [task()]
     let firstSignal!: AbortSignal
     fetchMock.mockImplementationOnce((_url: string, options: { signal: AbortSignal }) => {
       firstSignal = options.signal
@@ -66,7 +66,7 @@ describe('task store updates', () => {
 
   it('does not merge a stale edit and pulls the actual task instead', async () => {
     const store = useTasksStore()
-    store.items = [task()]
+    store.all = [task()]
     const actual = task({ title: 'Renamed elsewhere', status: 'in_progress' })
     fetchMock.mockResolvedValueOnce({ ok: true, applied: false })
     fetchMock.mockResolvedValueOnce([actual])
@@ -81,7 +81,7 @@ describe('task store updates', () => {
 
   it('keeps the plain update path for status toggles', async () => {
     const store = useTasksStore()
-    store.items = [task()]
+    store.all = [task()]
     fetchMock.mockResolvedValue({ ok: true, applied: true })
 
     expect(await store.updateStatus('t1', 'done')).toBe(true)

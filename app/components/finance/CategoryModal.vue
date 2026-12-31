@@ -81,11 +81,10 @@ function save() {
   close()
 }
 
-// The page owns the close: it only closes on a successful delete, an undo
-// toast replaces the old confirm panel.
 function remove() {
   if (!props.category) return
   emit('remove', props.category.id)
+  close()
 }
 </script>
 

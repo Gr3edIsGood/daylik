@@ -307,6 +307,7 @@
   box-shadow: var(--shadow-pop);
   text-align: left;
 }
+.undo-timer-fill { transition: transform 100ms linear; }
 @media (prefers-reduced-motion: reduce) {
   /* Only the number keeps ticking; the bar stands still */
   .undo-timer-fill { transform: none !important; }

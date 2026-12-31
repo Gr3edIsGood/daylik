@@ -310,18 +310,3 @@ export const backups = sqliteTable('backups', {
   createdAt:     integer('created_at').notNull(),
   expiresAt:     integer('expires_at').notNull(),   // retention end; deleted afterwards
 })
-
-// ─── Undo deletions ───────────────────────────────────────────────────────────
-// Snapshot of recently deleted rows; server/utils/deletionUndo.ts writes and
-// reads it with raw SQL. payload is NULL once the deletion was undone.
-export const deletionUndo = sqliteTable('deletion_undo', {
-  id:         text('id').primaryKey(),
-  userId:     text('user_id').notNull(),
-  kind:       text('kind').notNull(),
-  targetId:   text('target_id').notNull(),
-  payload:    text('payload'),
-  createdAt:  integer('created_at').notNull(),
-  expiresAt:  integer('expires_at').notNull(),
-  restoredAt: integer('restored_at'),
-  pushSentAt: integer('push_sent_at'),
-})

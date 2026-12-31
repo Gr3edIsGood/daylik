@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { localDateKey, shiftPeriodKey } from '~/lib/money'
 import type { Routine, RoutineCompletion, RepeatDay } from '~/types'
+import { usePendingDeletions } from './pendingDeletions'
 
 const DAY_MAP: Record<number, RepeatDay> = {
   0: 'sun', 1: 'mon', 2: 'tue', 3: 'wed', 4: 'thu', 5: 'fri', 6: 'sat',
@@ -13,18 +14,28 @@ function weekdayOf(dateKey: string): RepeatDay {
 
 export const useRoutinesStore = defineStore('routines', {
   state: () => ({
-    items:       [] as Routine[],
+    /** Everything loaded, including routines waiting to be deleted. Screens read `items`. */
+    all:         [] as Routine[],
     completions: [] as RoutineCompletion[],
     loaded:      false,
   }),
 
   getters: {
-    byId: (s) => (id: string) => s.items.find((r) => r.id === id),
+    items: (s): Routine[] => {
+      const { hidden } = usePendingDeletions()
+      return hidden.size ? s.all.filter(r => !hidden.has(`routine:${r.id}`)) : s.all
+    },
+
+    byId(): (id: string) => Routine | undefined {
+      return id => this.items.find(r => r.id === id)
+    },
 
     /** Active routines scheduled for a local YYYY-MM-DD day. */
-    scheduledOn: (s) => (dateKey: string) => {
-      const day = weekdayOf(dateKey)
-      return s.items.filter((r) => r.active && r.repeatDays.includes(day))
+    scheduledOn(): (dateKey: string) => Routine[] {
+      return (dateKey) => {
+        const day = weekdayOf(dateKey)
+        return this.items.filter(r => r.active && r.repeatDays.includes(day))
+      }
     },
 
     completedOn: (s) => (dateKey: string) =>
@@ -36,7 +47,7 @@ export const useRoutinesStore = defineStore('routines', {
      * not break the streak.
      */
     streakOn: (s) => (id: string, dateKey: string) => {
-      const routine = s.items.find((r) => r.id === id)
+      const routine = s.all.find((r) => r.id === id)
       const dates = new Set(s.completions.filter((c) => c.routineId === id).map((c) => c.date))
       if (!routine || !dates.size) return 0
 
@@ -54,51 +65,42 @@ export const useRoutinesStore = defineStore('routines', {
     async hydrate() {
       if (this.loaded) return
       const data = await $fetch<{ routines: Routine[]; completions: RoutineCompletion[] }>('/api/db/routines')
-      this.items       = data.routines
+      this.all         = data.routines
       this.completions = data.completions
       this.loaded      = true
     },
 
     async add(data: Omit<Routine, 'id' | 'createdAt' | 'updatedAt'>): Promise<Routine> {
       const routine = await $fetch<Routine>('/api/db/routines', { method: 'POST', body: data })
-      this.items.push(routine)
+      this.all.push(routine)
       return routine
     },
 
     async update(id: string, data: Partial<Omit<Routine, 'id' | 'createdAt'>>) {
+      usePendingDeletions().cancel('routine', id)
       await $fetch('/api/db/routines', { method: 'POST', body: { _action: 'update', id, ...data } })
-      const idx = this.items.findIndex((r) => r.id === id)
+      const idx = this.all.findIndex((r) => r.id === id)
       if (idx !== -1) {
-        this.items[idx] = { ...this.items[idx], ...data, updatedAt: new Date().toISOString() }
+        this.all[idx] = { ...this.all[idx], ...data, updatedAt: new Date().toISOString() }
       }
     },
 
-    /** Optimistic: the row leaves the list at once; a failed request puts it back at its index. */
-    async remove(id: string): Promise<{ undoId: string } | null> {
-      const index = this.items.findIndex(r => r.id === id)
-      if (index === -1) return null
-      const removed = this.items[index]!
-      this.items.splice(index, 1)
-      try {
-        return await $fetch<{ ok: boolean; undoId: string }>('/api/db/routines', {
-          method: 'POST',
-          body:  { _action: 'delete', id },
-        })
-      }
-      catch (err) {
-        this.items.splice(Math.min(index, this.items.length), 0, removed)
-        throw err
-      }
-    },
-
-    /** Restores the routine with its completions and streak: re-reads both lists. */
-    async restore(undoId: string) {
-      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
-      this.loaded = false
-      await this.hydrate()
+    /** Hides the routine; the request goes out after the undo window. */
+    remove(id: string) {
+      usePendingDeletions().schedule({
+        kind: 'routine', id,
+        url: '/api/db/routines', method: 'POST', body: { _action: 'delete', id },
+        settle: () => { this.all = this.all.filter(r => r.id !== id) },
+        exists: async () => {
+          this.loaded = false
+          await this.hydrate()
+          return this.all.some(r => r.id === id)
+        },
+      })
     },
 
     async toggleToday(id: string) {
+      usePendingDeletions().cancel('routine', id)
       const today = localDateKey()
       const { completed } = await $fetch<{ completed: boolean }>('/api/db/routines', {
         method: 'POST',
@@ -110,7 +112,7 @@ export const useRoutinesStore = defineStore('routines', {
     },
 
     async toggleActive(id: string) {
-      const r = this.items.find((r) => r.id === id)
+      const r = this.all.find((r) => r.id === id)
       if (r) await this.update(id, { active: !r.active })
     },
   },

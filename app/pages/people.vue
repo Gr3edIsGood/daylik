@@ -2,17 +2,23 @@
 import { Search, Plus, Phone, Mail, Check, Trash2 } from '@lucide/vue'
 
 import { useContactsStore } from '~/stores/contacts'
-import { useUndo }          from '~/composables/useUndo'
 import type { Contact, ContactRelationship } from '~/types'
 
 const contactsStore = useContactsStore()
-const undo          = useUndo()
 const { t, locale } = useI18n()
 
 const searchQuery     = ref('')
 const showAddModal    = ref(false)
 const showDetailModal = ref(false)
 const selectedContact = ref<Contact | null>(null)
+
+// The open card follows the store: a note being deleted or undone, or a re-read
+// list, brings new objects. A contact that is gone keeps its last look while
+// the card closes.
+watch(
+  () => selectedContact.value && contactsStore.byId(selectedContact.value.id),
+  (fresh) => { if (fresh) selectedContact.value = fresh },
+)
 
 // ── Filtered contacts ──────────────────────────────────────────────────────────
 const filtered = computed(() => {
@@ -28,29 +34,6 @@ const filtered = computed(() => {
 })
 
 const reconnect = computed(() => searchQuery.value ? [] : contactsStore.needsReconnect.slice(0, 6))
-
-// Only close the card on success: on a failed delete the store has already
-// put the contact back and the toast says what went wrong.
-async function removeSelected() {
-  const contact = selectedContact.value
-  if (!contact) return
-  const result = await undo.track(
-    'contact',
-    () => contactsStore.remove(contact.id),
-    undoId => contactsStore.restore(undoId),
-  )
-  if (result) showDetailModal.value = false
-}
-
-async function removeNote(noteId: string) {
-  const contact = selectedContact.value
-  if (!contact) return
-  await undo.track(
-    'contact_note',
-    () => contactsStore.removeNote(contact.id, noteId),
-    undoId => contactsStore.restoreNote(undoId),
-  )
-}
 
 function daysSince(dateStr?: string) {
   if (!dateStr) return null
@@ -268,7 +251,7 @@ const RELATIONSHIPS: ContactRelationship[] = ['friend', 'family', 'colleague', '
                 <p class="[overflow-wrap:anywhere]">{{ note.content }}</p>
                 <p class="mt-1 text-xs text-muted-foreground">{{ formatNoteDate(note.createdAt) }}</p>
               </div>
-              <button type="button" class="icon-btn" :aria-label="t('common.delete')" @click="removeNote(note.id)">
+              <button type="button" class="icon-btn" :aria-label="t('common.delete')" @click="contactsStore.removeNote(selectedContact!.id, note.id)">
                 <Trash2 :size="18" />
               </button>
             </li>
@@ -278,10 +261,10 @@ const RELATIONSHIPS: ContactRelationship[] = ['friend', 'family', 'colleague', '
 
       <template #footer>
         <div class="flex items-center gap-2">
-            <UiButton
+          <UiButton
             variant="ghost"
             class="h-11 text-base text-destructive hover:bg-destructive/10 hover:text-destructive"
-            @click="removeSelected"
+            @click="contactsStore.remove(selectedContact.id); showDetailModal = false"
           >{{ t('common.delete') }}</UiButton>
           <UiButton class="h-11 flex-1 text-base" @click="contactsStore.markContacted(selectedContact.id); showDetailModal = false">
             {{ t('people.mark_contacted') }}

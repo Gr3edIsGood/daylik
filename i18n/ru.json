@@ -667,7 +667,6 @@
     "empty_title": "Пока ничего не записано",
     "empty_hint": "Напишите «потратил 450 на продукты» в строке внизу экрана или нажмите там на микрофон и скажите это вслух. Запись можно добавить и вручную.",
     "empty_period": "За этот период записей нет",
-    "delete_confirm": "Удалить запись?",
     "budget": "Бюджет",
     "budget_left": "Осталось {amount} из {budget}",
     "budget_over": "Перерасход {amount}",
@@ -689,14 +688,12 @@
     "category_color": "Цвет",
     "monthly_limit": "Бюджет на месяц",
     "monthly_limit_hint": "Пусто — без бюджета для этой категории",
-    "delete_category_confirm": "Удалить категорию? Записи останутся, но потеряют категорию.",
     "accounts": "Счета",
     "new_account": "Новый счёт",
     "edit_account": "Изменить счёт",
     "account_name": "Название",
     "opening_balance": "Начальный баланс",
     "opening_balance_hint": "Сколько было на счёте до начала учёта",
-    "delete_account_confirm": "Удалить счёт? Записи останутся, но потеряют счёт.",
     "kinds": {
       "expense": "Расход",
       "income": "Доход",
@@ -758,6 +755,8 @@
   "undo": {
     "button": "Отменить",
     "restored": "Вернули",
+    "toast_label": "Уведомление",
+    "region_label": "Уведомления ({key})",
     "deleted_task": "Задача удалена",
     "deleted_project": "Проект удалён",
     "deleted_routine": "Рутина удалена",
@@ -769,12 +768,6 @@
     "deleted_account": "Счёт удалён",
     "deleted_share": "Доступ участника отозван",
     "delete_failed": "Не удалось удалить",
-    "undo_failed": "Не удалось вернуть",
-    "undo_expired": "Время вышло — удаление уже не отменить",
-    "undo_parent_project": "Сначала верните проект",
-    "undo_parent_contact": "Сначала верните контакт",
-    "undo_conflict": "Не удалось вернуть: объект был изменён",
-    "undo_no_access": "Нет прав на возврат",
     "project_deleted_by_owner": "Проект «{name}» удалён владельцем"
   }
 }

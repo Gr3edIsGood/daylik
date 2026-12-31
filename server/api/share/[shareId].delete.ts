@@ -7,7 +7,6 @@
 import { db }            from '../../db/index'
 import { projectShares } from '../../db/schema'
 import { eq, and }       from 'drizzle-orm'
-import { deleteWithUndo } from '../../utils/deletionUndo'
 
 export default defineEventHandler(async (event) => {
   const userId  = await requireUserId(event)
@@ -22,9 +21,7 @@ export default defineEventHandler(async (event) => {
 
   const sharedWithId = share.sharedWithUserId
 
-  // The share row goes into the snapshot with its token, status and permission,
-  // so an undo brings the member back exactly as they were.
-  const { undoId } = deleteWithUndo(userId, 'share', shareId, crypto.randomUUID())
+  db.delete(projectShares).where(eq(projectShares.id, shareId)).run()
 
   // Tell the revoked member to refresh so they lose the project
   if (sharedWithId) {
@@ -32,5 +29,5 @@ export default defineEventHandler(async (event) => {
     broadcastSync(sharedWithId, 'tasks')
   }
 
-  return { ok: true, undoId }
+  return { ok: true }
 })
