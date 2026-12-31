@@ -272,6 +272,7 @@ export const payments = sqliteTable('payments', {
   amountMinor:            integer('amount_minor'),
   buyerEmail:             text('buyer_email'),
   expiresAt:              integer('expires_at'),     // payment link lifetime for pending checkouts
+  periodEndsAt:           integer('period_ends_at'), // end of the period a successful payment pays for
   lastEventAt:            integer('last_event_at'),
   createdAt:              integer('created_at').notNull(),
   updatedAt:              integer('updated_at').notNull(),

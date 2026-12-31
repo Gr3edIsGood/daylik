@@ -286,6 +286,7 @@ sqlite.exec(`
     amount_minor INTEGER,
     buyer_email TEXT,
     expires_at INTEGER,
+    period_ends_at INTEGER,
     last_event_at INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -324,3 +325,7 @@ sqlite.exec(`
   CREATE INDEX IF NOT EXISTS idx_backups_user_created ON backups(user_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_backups_expires ON backups(expires_at);
 `)
+// Payments recorded before this column have no period; refunds then leave the subscription's own period in place.
+if (!existingCols('payments').includes('period_ends_at')) {
+  sqlite.exec(`ALTER TABLE payments ADD COLUMN period_ends_at INTEGER`)
+}

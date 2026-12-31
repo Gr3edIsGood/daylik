@@ -642,6 +642,62 @@ describe('webhook events', () => {
       },
     )
 
+    it('keeps March when February\'s refund arrives before March\'s payment', async () => {
+      const { user, subscriptionId, events, run } = await setup()
+      const february = Date.parse('2027-02-01T00:00:00Z')
+      const februaryId = randomUUID()
+      const paidFebruary = fake.event('subscription.recurring.payment.success', {
+        id: februaryId, subscriptionId, createdAt: new Date(february).toISOString(),
+      }, february)
+      const refundFebruary = fake.event('refund.success', { id: randomUUID(), renewalId: februaryId, type: 'FULL' }, Date.parse('2027-03-10T00:00:00Z'))
+      await run(['january'])
+      expect((await deliver([paidFebruary, refundFebruary, events.march])).map(result => result.status)).toEqual([200, 200, 200])
+
+      expect(paymentByProvider(februaryId)!.status).toBe('refunded')
+      expect(subscription(subscriptionId)!.status).toBe('active')
+      expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true, periodEndsAt: april, accessEndsAt: april + grace })
+    })
+
+    describe('any delivery order of three payments and full refunds of one or two', () => {
+      // Paid periods: January to February 1st, February to March 1st, March to April 1st.
+      const ends = { january: Date.parse('2027-02-01T00:00:00Z'), february: march, march: april }
+      const names = ['january', 'february', 'march'] as const
+      const permutations = <T,>(list: readonly T[]): T[][] =>
+        list.length <= 1 ? [list.slice()] : list.flatMap((item, i) => permutations([...list.slice(0, i), ...list.slice(i + 1)]).map(rest => [item, ...rest]))
+      const refundSets = [...names.map(name => [name]), ...names.flatMap((a, i) => names.slice(i + 1).map(b => [a, b]))]
+
+      // March 2nd: February's period is over but still within the renewal grace.
+      it.each(refundSets.map(set => [set.join(' + '), set] as const))('refunded %s', async (_, refunded) => {
+        vi.setSystemTime(new Date('2027-03-02T12:00:00Z'))
+        const left = names.filter(name => !refunded.includes(name))
+        const end = Math.max(...left.map(name => ends[name]))
+        const expected = end + grace > Date.now()
+          ? { state: 'active', allowed: true, periodEndsAt: end, accessEndsAt: end + grace }
+          : { state: 'expired', allowed: false, periodEndsAt: null, accessEndsAt: null }
+
+        const labels = [...names, ...refunded.map(name => `refund ${name}`)]
+        for (const order of permutations(labels.map((_, i) => i))) {
+          const { user, intentId, subscriptionId } = await paidUser(false)
+          const ids = { january: intentId, february: randomUUID(), march: randomUUID() }
+          const events = [
+            fake.event('payment.success', { id: intentId, subscriptionId, processedAt: new Date(Date.parse('2027-01-01T00:00:00Z')).toISOString() }, Date.parse('2027-01-01T00:00:00Z')),
+            fake.event('subscription.recurring.payment.success', { id: ids.february, subscriptionId, createdAt: new Date(ends.january).toISOString() }, ends.january),
+            fake.event('subscription.recurring.payment.success', { id: ids.march, subscriptionId, createdAt: new Date(march).toISOString() }, march),
+            ...refunded.map((name, i) => fake.event('refund.success', {
+              id: randomUUID(), type: 'FULL', ...(name === 'january' ? { paymentIntentId: intentId } : { renewalId: ids[name] }),
+            }, Date.parse('2027-03-01T06:00:00Z') + i * 3_600_000)),
+          ]
+          const sequence = order.map(i => events[i]!)
+          const label = order.map(i => labels[i]).join(' → ')
+          // Every event delivered again afterwards, in reverse: repeats change nothing.
+          for (const delivery of [sequence, [...sequence].reverse()]) {
+            expect((await deliver(delivery)).map(result => result.status), label).toEqual(delivery.map(() => 200))
+            expect(ent.getAccess(user), label).toMatchObject(expected)
+          }
+        }
+      })
+    })
+
     it('still revokes the subscription on a chargeback of January', async () => {
       const { user, intentId, subscriptionId, run } = await setup()
       await run(['january', 'march'])
@@ -650,6 +706,26 @@ describe('webhook events', () => {
       expect(paymentByProvider(intentId)!.status).toBe('chargeback')
       expect(subscription(subscriptionId)!.status).toBe('revoked')
       expect(ent.getAccess(user).allowed).toBe(false)
+    })
+
+    it('keeps a renewal found by reconciliation after a refund', async () => {
+      vi.setSystemTime(january)
+      const { user, intentId, subscriptionId } = await paidUser()
+      vi.setSystemTime(Date.parse('2027-02-01T00:00:00Z'))
+      await fake.renew(subscriptionId)
+      vi.setSystemTime(Date.parse('2027-02-10T00:00:00Z'))
+      await fake.refund(intentId)
+      vi.setSystemTime(march)
+      await fake.renew(subscriptionId)
+      // April's renewal is charged, but its webhook never arrives.
+      vi.setSystemTime(april)
+      await fake.renew(subscriptionId, { deliver: false })
+      vi.setSystemTime(Date.parse('2027-04-05T00:00:00Z'))
+      expect(ent.getAccess(user).allowed).toBe(false)
+
+      expect((await billing.reconcileSubscriptions()).failed).toBe(0)
+      const may = Date.parse('2027-05-01T00:00:00Z')
+      expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true, periodEndsAt: may, accessEndsAt: may + grace })
     })
 
     it('renews and cancels as before after the refund', async () => {
@@ -674,12 +750,14 @@ describe('webhook events', () => {
     })
   })
 
-  it('revokes access on a refund of a renewal', async () => {
+  it('ends access on a refund of a renewal that ends the subscription at the provider', async () => {
     const { user, subscriptionId } = await paidUser()
     await fake.renew(subscriptionId)
     const renewalId = [...fake.renewals.values()].findLast(r => r.subscriptionId === subscriptionId).id
+    // The fake ends the subscription on a full refund of its latest payment (subscription.expired).
     await fake.refund(renewalId)
-    expect(subscription(subscriptionId)!.status).toBe('revoked')
+    expect(paymentByProvider(renewalId)!.status).toBe('refunded')
+    expect(subscription(subscriptionId)!.status).toBe('expired')
     expect(ent.getAccess(user).allowed).toBe(false)
   })
 
