@@ -14,7 +14,7 @@
 
 import { db } from '../db/index'
 import { routines, tasks, pushSubscriptions } from '../db/schema'
-import { eq, and, isNotNull, gte } from 'drizzle-orm'
+import { eq, and, isNotNull, between, notInArray } from 'drizzle-orm'
 import { sendNotification, setVapidDetails } from 'web-push'
 
 function pad2(n: number) { return String(n).padStart(2, '0') }
@@ -115,9 +115,11 @@ async function sendTaskReminder(
   payload: object,
 ) {
   const key = JSON.stringify([task.id, task.dueDate, task.dueTime, minsBefore, sub.endpoint])
-  if (sentReminders.has(key)) return
+  if (sentReminders.has(key)) return true
   sentReminders.set(key, task.dueDate!)
-  if (!await sendPush(sub, payload)) sentReminders.delete(key)
+  if (await sendPush(sub, payload)) return true
+  sentReminders.delete(key)
+  return false
 }
 
 // ── Tick ──────────────────────────────────────────────────────────────────────
@@ -163,25 +165,47 @@ async function tick() {
   // "yesterday" onwards is a candidate. A subscription's date trails the
   // server's by at most two days (UTC+14 vs UTC−12), and a reminder at 0 min
   // may still match one minute after a due time of 23:59: three days back.
-  const from = new Date()
-  from.setDate(from.getDate() - 3)
-  const minDueDate = `${from.getFullYear()}-${pad2(from.getMonth() + 1)}-${pad2(from.getDate())}`
+  //
+  // Forward, the longest reminder the app offers is 10080 min (7 days, the
+  // assistant's notifyMins limit in shared/assistant.ts). Minutes until due are
+  // (days ahead) × 1440 + dueMinutes − nowMinutes ≤ 10080, and dueMinutes −
+  // nowMinutes ≥ −1439, so the due date is at most 7 days after the
+  // subscription's date (8 days would give ≥ 10081). The subscription's date
+  // leads the server's by at most two days: nine days ahead.
+  const dayOffset = (days: number) => {
+    const d = new Date()
+    d.setDate(d.getDate() + days)
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  }
+  const minDueDate = dayOffset(-3)
+  const maxDueDate = dayOffset(9)
   for (const [key, dueDate] of sentReminders) {
     if (dueDate < minDueDate) sentReminders.delete(key)
   }
 
   const windowTasks = db.select().from(tasks)
-    .where(and(isNotNull(tasks.dueTime), gte(tasks.dueDate, minDueDate)))
+    .where(and(
+      isNotNull(tasks.dueTime),
+      between(tasks.dueDate, minDueDate, maxDueDate),
+      notInArray(tasks.status, ['done', 'skipped']),
+    ))
     .all()
 
+  // Subscriptions are read once per user and tick; a failed send drops the
+  // user's entry so the next task re-reads them (a 404/410 deletes the row).
+  const subsByUser = new Map<string, (typeof pushSubscriptions.$inferSelect)[]>()
+
   for (const task of windowTasks) {
-    if (task.status === 'done' || task.status === 'skipped') continue
     const [h, m]     = task.dueTime!.split(':').map(Number)
     const dueMinutes = h * 60 + m
     const dueDay     = Date.parse(task.dueDate!) / 86_400_000  // whole days since epoch
 
-    const subs = db.select().from(pushSubscriptions)
-      .where(eq(pushSubscriptions.userId, task.userId)).all()
+    let subs = subsByUser.get(task.userId)
+    if (!subs) {
+      subs = db.select().from(pushSubscriptions)
+        .where(eq(pushSubscriptions.userId, task.userId)).all()
+      subsByUser.set(task.userId, subs)
+    }
 
     // Per-task notify times (new style)
     const taskNotifyMins: number[] = task.notifyTimes ? JSON.parse(task.notifyTimes) : []
@@ -196,12 +220,13 @@ async function tick() {
         for (const minsBefore of taskNotifyMins) {
           // Allow ±1 min window to handle scheduler timing drift
           if (diff >= minsBefore - 1 && diff <= minsBefore) {
-            await sendTaskReminder(sub, task, minsBefore, {
+            const ok = await sendTaskReminder(sub, task, minsBefore, {
               title: task.title,
               body:  `Due in ${minsBefore < 60 ? `${minsBefore} min` : `${minsBefore / 60} hr`}`,
               tag:   `task-${task.id}-${minsBefore}`,
               url:   '/projects',
             })
+            if (!ok) subsByUser.delete(task.userId)
           }
         }
       }
@@ -209,12 +234,13 @@ async function tick() {
         // Legacy style: subscription-level default
         const minsBefore = sub.taskNotifyMinsBefore
         if (diff >= minsBefore - 1 && diff <= minsBefore) {
-          await sendTaskReminder(sub, task, minsBefore, {
+          const ok = await sendTaskReminder(sub, task, minsBefore, {
             title: task.title,
             body:  `Due in ${minsBefore} min`,
             tag:   `task-${task.id}`,
             url:   '/projects',
           })
+          if (!ok) subsByUser.delete(task.userId)
         }
       }
     }
