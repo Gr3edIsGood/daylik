@@ -82,7 +82,7 @@ export const useTasksStore = defineStore('tasks', {
       const controller = new AbortController()
       updateControllers.get(id)?.abort()
       updateControllers.set(id, controller)
-      let response: { applied?: boolean }
+      let response: { applied?: boolean; writeSeq?: number }
       try {
         response = await $fetch('/api/db/tasks', {
           method: 'POST',
@@ -99,13 +99,24 @@ export const useTasksStore = defineStore('tasks', {
         if (updateControllers.get(id) === controller) updateControllers.delete(id)
       }
       if (response?.applied === false) {
+        // The server's number wins over the card's counter; the refresh
+        // brings the actual task (fields and writeSeq) back into the store.
+        const idx = this.items.findIndex((t) => t.id === id)
+        if (idx >= 0 && typeof response.writeSeq === 'number') {
+          this.items[idx] = { ...this.items[idx]!, writeSeq: response.writeSeq }
+        }
         await this.refresh()
         return 'stale'
       }
       const idx = this.items.findIndex((t) => t.id === id)
       const current = this.items[idx]
       if (!current) return true
-      const task: Task = { ...current, ...data, updatedAt: new Date().toISOString() }
+      const task: Task = {
+        ...current,
+        ...data,
+        ...(typeof response?.writeSeq === 'number' ? { writeSeq: response.writeSeq } : {}),
+        updatedAt: new Date().toISOString(),
+      }
       this.items[idx] = task
       // Completing a recurring task → spawn next occurrence from the saved fields
       if (previousStatus !== 'done' && task.status === 'done' && task.recurrence) {

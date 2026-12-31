@@ -57,6 +57,8 @@ export interface Task {
   labels: string[]
   notifyTimes?: number[]    // minutes before due time to send push, e.g. [30, 60]
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
+  /** Server write order of the task: the last applied edit; a lower number loses. */
+  writeSeq?: number | null
   createdAt: string
   updatedAt: string
   // Shared-project context (populated by server when task is in a shared project)
