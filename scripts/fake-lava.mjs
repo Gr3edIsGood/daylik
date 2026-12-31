@@ -234,7 +234,11 @@ export async function startFakeLava({
       return fake.emit([fake.event('subscription.expired', { ...subscription }, now)], deliver)
     },
 
-    /** refund.success for a payment intent or renewal id; a full refund also ends the subscription. */
+    /**
+     * refund.success for a payment intent or renewal id. A full refund of the
+     * latest payment also ends the subscription; one of an earlier payment
+     * leaves the later paid period and the renewals in place.
+     */
     async refund(paymentId, { partial = false, deliver } = {}) {
       return revoke(paymentId, partial ? 'PARTIAL' : 'FULL', deliver)
     },
@@ -282,6 +286,9 @@ export async function startFakeLava({
     if (!payment) throw new Error(`unknown payment ${paymentId}`)
     const subscriptionId = payment.subscriptionId
     const now = Date.now()
+    const later = [...renewals.values()].some(renewal => renewal.subscriptionId === subscriptionId
+      && renewal.status === 'COMPLETED' && renewal.id !== paymentId && renewal.createdAt > (payment.createdAt ?? ''))
+    const ends = kind === 'CHARGEBACK' || (kind === 'FULL' && !later)
     const object = {
       id: randomUUID(),
       ...(intents.has(paymentId) ? { paymentIntentId: paymentId } : { renewalId: paymentId }),
@@ -290,14 +297,14 @@ export async function startFakeLava({
       amount: payment.amount,
       buyer: payment.buyer,
       product: payment.product,
-      subscriptionCancelled: kind !== 'PARTIAL',
+      subscriptionCancelled: ends,
       ...(kind === 'CHARGEBACK'
         ? { disputeDate: iso(now).slice(0, 10), reason: { description: 'Cardholder dispute' } }
         : { type: kind, initiator: 'CREATOR' }),
     }
     const list = [fake.event(kind === 'CHARGEBACK' ? 'chargeback.initiated' : 'refund.success', object, now)]
     const subscription = subscriptionId && subscriptions.get(subscriptionId)
-    if (kind !== 'PARTIAL' && subscription && subscription.status === 'ACTIVE') {
+    if (ends && subscription && subscription.status === 'ACTIVE') {
       delete subscription.nextChargeAt
       Object.assign(subscription, { status: 'CANCELLED', cancelledAt: iso(now), accessEndsAt: iso(now), terminatedAt: iso(now) })
       list.push(fake.event('subscription.expired', { ...subscription }, now))
