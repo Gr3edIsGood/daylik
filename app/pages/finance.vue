@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { Plus, ChevronLeft, ChevronRight, SlidersHorizontal } from '@lucide/vue'
 import { useFinanceStore } from '~/stores/finance'
+import { useUndo }         from '~/composables/useUndo'
 import { currentPeriodKey, reprojectPeriodKey, shiftPeriodKey, type PeriodGranularity } from '~/lib/money'
 import type {
   AccountKind, CategoryKind, FinanceAccount, FinanceCategory, Transaction, TransactionKind,
 } from '~/types'
 
 const store = useFinanceStore()
+const undo  = useUndo()
 const { t } = useI18n()
 const { money } = useCurrency()
 const { categoryLabel, accountLabel, monthLabel, dayLabel } = useFinanceLabels()
@@ -190,9 +192,13 @@ async function onQuickSubmit(payload: Omit<Transaction, 'id' | 'createdAt' | 'up
     : store.addTransaction(payload)))
 }
 
+// No confirm: the 10 s undo toast replaces it. A failed delete rolls the row
+// back in the store and surfaces inline via guard().
 async function onTransactionRemove(id: string) {
-  if (!window.confirm(t('finance.delete_confirm'))) return
-  await guard(() => store.removeTransaction(id))
+  await guard(async () => {
+    const res = await store.removeTransaction(id)
+    if (res) undo.add('transaction', t('undo.deleted_transaction'), res.undoId, u => store.restoreTransaction(u))
+  })
 }
 
 // ── Categories ────────────────────────────────────────────────────────────────
@@ -226,10 +232,17 @@ async function onCategorySave(data: {
 }
 
 async function onCategoryRemove(id: string) {
-  if (!window.confirm(t('finance.delete_category_confirm'))) return
-  showCategoryModal.value = false
-  editingCategory.value = null
-  await guard(() => store.removeCategory(id))
+  // The modal itself no longer closes on delete; it stays open on a failure
+  // (the toast says so) and closes on success.
+  const res = await undo.track(
+    'category',
+    () => store.removeCategory(id),
+    u => store.restoreCategory(u),
+  )
+  if (res) {
+    showCategoryModal.value = false
+    editingCategory.value = null
+  }
 }
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
@@ -251,10 +264,17 @@ async function onAccountSave(data: { name: string, kind: AccountKind, openingBal
 }
 
 async function onAccountRemove(id: string) {
-  if (!window.confirm(t('finance.delete_account_confirm'))) return
-  showAccountModal.value = false
-  editingAccount.value = null
-  await guard(() => store.removeAccount(id))
+  // The modal itself no longer closes on delete; it stays open on a failure
+  // (the toast says so) and closes on success.
+  const res = await undo.track(
+    'account',
+    () => store.removeAccount(id),
+    u => store.restoreAccount(u),
+  )
+  if (res) {
+    showAccountModal.value = false
+    editingAccount.value = null
+  }
 }
 
 const managedCategories = computed(() => [...store.expenseCategories, ...store.incomeCategories])

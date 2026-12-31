@@ -52,9 +52,29 @@ export const useContactsStore = defineStore('contacts', {
       }
     },
 
-    async remove(id: string) {
-      await $fetch('/api/db/contacts', { method: 'POST', body: { _action: 'delete', id } })
-      this.items = this.items.filter((c) => c.id !== id)
+    /** Optimistic: the card leaves the list at once; a failed request puts it back at its index. */
+    async remove(id: string): Promise<{ undoId: string } | null> {
+      const index = this.items.findIndex(c => c.id === id)
+      if (index === -1) return null
+      const removed = this.items[index]!
+      this.items.splice(index, 1)
+      try {
+        return await $fetch<{ ok: boolean; undoId: string }>('/api/db/contacts', {
+          method: 'POST',
+          body:  { _action: 'delete', id },
+        })
+      }
+      catch (err) {
+        this.items.splice(Math.min(index, this.items.length), 0, removed)
+        throw err
+      }
+    },
+
+    /** Restores the contact with its notes: re-reads the whole list. */
+    async restore(undoId: string) {
+      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
+      this.loaded = false
+      await this.hydrate()
     },
 
     async addNote(contactId: string, content: string): Promise<ContactNote> {
@@ -67,10 +87,30 @@ export const useContactsStore = defineStore('contacts', {
       return note
     },
 
-    async removeNote(contactId: string, noteId: string) {
-      await $fetch('/api/db/contacts', { method: 'POST', body: { _action: 'delete_note', noteId } })
-      const contact = this.items.find((c) => c.id === contactId)
-      if (contact) contact.notes = contact.notes.filter((n) => n.id !== noteId)
+    /** Optimistic: the note leaves the card at once; a failed request puts it back at its place. */
+    async removeNote(contactId: string, noteId: string): Promise<{ undoId: string } | null> {
+      const contact = this.items.find(c => c.id === contactId)
+      const index = contact?.notes.findIndex(n => n.id === noteId) ?? -1
+      if (!contact || index === -1) return null
+      const removed = contact.notes[index]!
+      contact.notes.splice(index, 1)
+      try {
+        return await $fetch<{ ok: boolean; undoId: string }>('/api/db/contacts', {
+          method: 'POST',
+          body:  { _action: 'delete_note', noteId },
+        })
+      }
+      catch (err) {
+        contact.notes.splice(Math.min(index, contact.notes.length), 0, removed)
+        throw err
+      }
+    },
+
+    /** Restores the note: re-reads the whole list, the card re-renders from it. */
+    async restoreNote(undoId: string) {
+      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
+      this.loaded = false
+      await this.hydrate()
     },
 
     async markContacted(id: string) {

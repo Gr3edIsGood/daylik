@@ -11,6 +11,10 @@ import type { Task, TaskStatus } from '~/types'
  */
 const updateControllers = new Map<string, AbortController>()
 
+// Where a deleted task sat, per undoId: a restore that could not keep the
+// server-side rowid puts the card back at its old place in the list.
+const undoIndex = new Map<string, { id: string; index: number }>()
+
 function isAborted(err: unknown, controller: AbortController): boolean {
   if (controller.signal.aborted) return true
   return err instanceof Error && err.name === 'AbortError'
@@ -140,9 +144,40 @@ export const useTasksStore = defineStore('tasks', {
       return this.update(id, { status })
     },
 
-    async remove(id: string) {
-      await $fetch('/api/db/tasks', { method: 'POST', body: { _action: 'delete', id } })
-      this.items = this.items.filter((t) => t.id !== id)
+    /** Optimistic: the card leaves the list at once; a failed request puts it back at its index. */
+    async remove(id: string): Promise<{ undoId: string } | null> {
+      const index = this.items.findIndex(t => t.id === id)
+      if (index === -1) return null
+      const removed = this.items[index]!
+      this.items.splice(index, 1)
+      try {
+        const res = await $fetch<{ ok: boolean; undoId: string }>('/api/db/tasks', {
+          method: 'POST',
+          body:  { _action: 'delete', id },
+        })
+        undoIndex.set(res.undoId, { id, index })
+        return res
+      }
+      catch (err) {
+        this.items.splice(Math.min(index, this.items.length), 0, removed)
+        throw err
+      }
+    },
+
+    /** Restores a deleted task: re-reads the list, then re-inserts at the old index. */
+    async restore(undoId: string) {
+      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
+      this.items = await $fetch<Task[]>('/api/db/tasks')
+      this.loaded = true
+      const remembered = undoIndex.get(undoId)
+      if (remembered) {
+        undoIndex.delete(undoId)
+        const at = this.items.findIndex(t => t.id === remembered.id)
+        if (at > 0) {
+          const [item] = this.items.splice(at, 1)
+          this.items.splice(Math.min(remembered.index, this.items.length), 0, item!)
+        }
+      }
     },
   },
 })

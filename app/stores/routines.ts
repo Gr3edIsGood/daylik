@@ -73,9 +73,29 @@ export const useRoutinesStore = defineStore('routines', {
       }
     },
 
-    async remove(id: string) {
-      await $fetch('/api/db/routines', { method: 'POST', body: { _action: 'delete', id } })
-      this.items = this.items.filter((r) => r.id !== id)
+    /** Optimistic: the row leaves the list at once; a failed request puts it back at its index. */
+    async remove(id: string): Promise<{ undoId: string } | null> {
+      const index = this.items.findIndex(r => r.id === id)
+      if (index === -1) return null
+      const removed = this.items[index]!
+      this.items.splice(index, 1)
+      try {
+        return await $fetch<{ ok: boolean; undoId: string }>('/api/db/routines', {
+          method: 'POST',
+          body:  { _action: 'delete', id },
+        })
+      }
+      catch (err) {
+        this.items.splice(Math.min(index, this.items.length), 0, removed)
+        throw err
+      }
+    },
+
+    /** Restores the routine with its completions and streak: re-reads both lists. */
+    async restore(undoId: string) {
+      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
+      this.loaded = false
+      await this.hydrate()
     },
 
     async toggleToday(id: string) {

@@ -228,12 +228,29 @@ export const useFinanceStore = defineStore('finance', {
       }
     },
 
-    async removeTransaction(id: string) {
-      await $fetch(ENDPOINT, {
-        method: 'POST',
-        body:   { _entity: 'transaction', _action: 'delete', id },
-      })
-      this.transactions = this.transactions.filter((t) => t.id !== id)
+    /** Optimistic: the row leaves the list at once; a failed request puts it back at its index. */
+    async removeTransaction(id: string): Promise<{ undoId: string } | null> {
+      const index = this.transactions.findIndex(t => t.id === id)
+      if (index === -1) return null
+      const removed = this.transactions[index]!
+      this.transactions.splice(index, 1)
+      try {
+        return await $fetch<{ ok: boolean; undoId: string }>(ENDPOINT, {
+          method: 'POST',
+          body:   { _entity: 'transaction', _action: 'delete', id },
+        })
+      }
+      catch (err) {
+        this.transactions.splice(Math.min(index, this.transactions.length), 0, removed)
+        throw err
+      }
+    },
+
+    /** Restores the transaction: re-reads the whole payload (balances are derived). */
+    async restoreTransaction(undoId: string) {
+      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
+      this.loaded = false
+      await this.hydrate()
     },
 
     // ── Categories ──────────────────────────────────────────────────────────
@@ -258,12 +275,29 @@ export const useFinanceStore = defineStore('finance', {
       }
     },
 
-    async removeCategory(id: string) {
-      await $fetch(ENDPOINT, {
-        method: 'POST',
-        body:   { _entity: 'category', _action: 'delete', id },
-      })
-      this.categories = this.categories.filter((c) => c.id !== id)
+    /** Optimistic: the row leaves the list at once; a failed request puts it back at its index. */
+    async removeCategory(id: string): Promise<{ undoId: string } | null> {
+      const index = this.categories.findIndex(c => c.id === id)
+      if (index === -1) return null
+      const removed = this.categories[index]!
+      this.categories.splice(index, 1)
+      try {
+        return await $fetch<{ ok: boolean; undoId: string }>(ENDPOINT, {
+          method: 'POST',
+          body:   { _entity: 'category', _action: 'delete', id },
+        })
+      }
+      catch (err) {
+        this.categories.splice(Math.min(index, this.categories.length), 0, removed)
+        throw err
+      }
+    },
+
+    /** Restores the category: re-reads the whole payload. */
+    async restoreCategory(undoId: string) {
+      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
+      this.loaded = false
+      await this.hydrate()
     },
 
     // ── Accounts ────────────────────────────────────────────────────────────
@@ -288,12 +322,29 @@ export const useFinanceStore = defineStore('finance', {
       }
     },
 
-    async removeAccount(id: string) {
-      await $fetch(ENDPOINT, {
-        method: 'POST',
-        body:   { _entity: 'account', _action: 'delete', id },
-      })
-      this.accounts = this.accounts.filter((a) => a.id !== id)
+    /** Optimistic: the row leaves the list at once; a failed request puts it back at its index. */
+    async removeAccount(id: string): Promise<{ undoId: string } | null> {
+      const index = this.accounts.findIndex(a => a.id === id)
+      if (index === -1) return null
+      const removed = this.accounts[index]!
+      this.accounts.splice(index, 1)
+      try {
+        return await $fetch<{ ok: boolean; undoId: string }>(ENDPOINT, {
+          method: 'POST',
+          body:   { _entity: 'account', _action: 'delete', id },
+        })
+      }
+      catch (err) {
+        this.accounts.splice(Math.min(index, this.accounts.length), 0, removed)
+        throw err
+      }
+    },
+
+    /** Restores the account: re-reads the whole payload. */
+    async restoreAccount(undoId: string) {
+      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
+      this.loaded = false
+      await this.hydrate()
     },
   },
 })

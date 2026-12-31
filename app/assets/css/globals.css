@@ -277,3 +277,37 @@
   .btn-press { transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease !important; }
   .btn-press:active { transform: none !important; }
 }
+
+/* ── Undo delete toasts ───────────────────────────────────────────────────── */
+/* The toast clears the composer (52 px field + margins) and the 50 px nav on
+   a phone, and the composer on the desktop main column. */
+:root {
+  --undo-bottom-mobile: calc(118px + env(safe-area-inset-bottom));
+  --undo-bottom-desktop: 96px;
+}
+.undo-viewport {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 12px;
+  list-style: none;
+  outline: none;
+  pointer-events: none;
+}
+.undo-viewport > * { pointer-events: auto; }
+.undo-toast {
+  width: min(420px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: var(--radius-2xl);
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  text-align: left;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Only the number keeps ticking; the bar stands still */
+  .undo-timer-fill { transform: none !important; }
+}

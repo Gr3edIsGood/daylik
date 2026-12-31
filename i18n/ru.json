@@ -754,5 +754,27 @@
     "data_body": "Модели TinyASR обучены преимущественно на датасете YODAS v3 (ESPnet), собранном из аудио YouTube под лицензией",
     "data_card": "Карточка датасета",
     "notice_file": "Те же сведения на английском лежат рядом с файлами:"
+  },
+  "undo": {
+    "button": "Отменить",
+    "restored": "Вернули",
+    "deleted_task": "Задача удалена",
+    "deleted_project": "Проект удалён",
+    "deleted_routine": "Рутина удалена",
+    "deleted_contact": "Контакт удалён",
+    "deleted_contact_note": "Заметка удалена",
+    "deleted_library": "Материал удалён",
+    "deleted_transaction": "Операция удалена",
+    "deleted_category": "Категория удалена",
+    "deleted_account": "Счёт удалён",
+    "deleted_share": "Доступ участника отозван",
+    "delete_failed": "Не удалось удалить",
+    "undo_failed": "Не удалось вернуть",
+    "undo_expired": "Время вышло — удаление уже не отменить",
+    "undo_parent_project": "Сначала верните проект",
+    "undo_parent_contact": "Сначала верните контакт",
+    "undo_conflict": "Не удалось вернуть: объект был изменён",
+    "undo_no_access": "Нет прав на возврат",
+    "project_deleted_by_owner": "Проект «{name}» удалён владельцем"
   }
 }

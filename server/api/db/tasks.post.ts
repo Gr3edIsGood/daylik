@@ -3,6 +3,7 @@ import { tasks, projects, users, pushSubscriptions } from '../../db/schema'
 import { eq, and, or, isNull, lt, sql } from 'drizzle-orm'
 import { sendNotification, setVapidDetails } from 'web-push'
 import { getProjectPermission, getProjectUserIds } from '../../utils/permissions'
+import { deleteWithUndo } from '../../utils/deletionUndo'
 
 // ── Push helper (inline — same pattern as notification-scheduler) ─────────────
 async function sendSharePush(
@@ -47,9 +48,9 @@ export default defineEventHandler(async (event) => {
     if (task.userId !== userId && perm !== 'owner') {
       throw createError({ statusCode: 403, message: 'Only the task creator or project owner can delete it' })
     }
-    db.delete(tasks).where(eq(tasks.id, body.id)).run()
+    const { undoId } = deleteWithUndo(userId, 'task', body.id, crypto.randomUUID())
     for (const uid of getProjectUserIds(task.projectId)) broadcastSync(uid, 'tasks')
-    return { ok: true }
+    return { ok: true, undoId }
   }
 
   // ── UPDATE — creator, owner, or a shared user with 'edit' permission ──────

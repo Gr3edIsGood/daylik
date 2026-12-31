@@ -1,6 +1,8 @@
 import { db } from '../../db/index'
-import { projects } from '../../db/schema'
+import { projects, projectShares } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
+import { deleteWithUndo } from '../../utils/deletionUndo'
+import { sendUserMessage } from '../../utils/syncManager'
 
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
@@ -17,9 +19,26 @@ export default defineEventHandler(async (event) => {
 
   if (body._action === 'delete') {
     if (body.id === `inbox-${userId}`) throw createError({ statusCode: 400, message: 'Cannot delete Inbox' })
-    db.delete(projects).where(and(eq(projects.id, body.id), eq(projects.userId, userId))).run()
+    // Members are listed before the delete: afterwards their shares are gone too.
+    const project = db.select({ name: projects.name }).from(projects)
+      .where(and(eq(projects.id, body.id), eq(projects.userId, userId))).get()
+    if (!project) throw createError({ statusCode: 404, message: 'Project not found' })
+    const members = db.select({ uid: projectShares.sharedWithUserId }).from(projectShares)
+      .where(and(eq(projectShares.projectId, body.id), eq(projectShares.status, 'accepted')))
+      .all().map(s => s.uid).filter((uid): uid is string => Boolean(uid))
+
+    // Deleting a project takes its tasks (every author's) and every share with
+    // it, in one snapshot, so an undo brings all of them back with the same ids.
+    const { undoId } = deleteWithUndo(userId, 'project', body.id, crypto.randomUUID())
+
     broadcastSync(userId, 'projects')
-    return { ok: true }
+    broadcastSync(userId, 'tasks')
+    for (const uid of members) {
+      broadcastSync(uid, 'projects')
+      broadcastSync(uid, 'tasks')
+      sendUserMessage(uid, { event: 'project_deleted', name: project.name })
+    }
+    return { ok: true, undoId }
   }
 
   const row = {
