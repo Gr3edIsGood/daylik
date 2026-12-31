@@ -107,7 +107,7 @@ beforeEach(() => {
   db.delete(schema.tasks).run()
   db.delete(schema.routines).run()
   db.delete(schema.pushSubscriptions).where(ne(schema.pushSubscriptions.id, SUBSCRIPTION)).run()
-  db.update(schema.pushSubscriptions).set({ taskNotifyMinsBefore: null }).run()
+  db.update(schema.pushSubscriptions).set({ taskNotifyMinsBefore: null, tz: null }).run()
   vi.stubEnv('VAPID_PUBLIC_KEY', vapid.publicKey)
   vi.stubEnv('VAPID_PRIVATE_KEY', vapid.privateKey)
   const { port } = pushService.address() as AddressInfo
@@ -139,19 +139,31 @@ function startScheduler() {
     return 0
   }) as never)
   ;(notificationScheduler as unknown as () => void)()
-  return async (minute: number) => {
-    vi.setSystemTime(new Date(2026, 5, 1, 12, minute, 30))
+  /** Runs a scheduled tick at 12:<minute>:30 on 1 June 2026, or at the given moment. */
+  return async (at: number | Date) => {
+    vi.setSystemTime(typeof at === 'number' ? new Date(2026, 5, 1, 12, at, 30) : at)
     await runTick()
   }
 }
 
-function addReminder(notifyTimes: string | null = '[2]') {
+function addReminder(notifyTimes: string | null = '[2]', dueDate = '2026-06-01', dueTime = '12:02') {
   const id = randomUUID()
   db.insert(schema.tasks).values({
     id, userId: OWNER, projectId: PROJECT, title: 'Send invoice',
-    dueDate: '2026-06-01', dueTime: '12:02', notifyTimes, createdAt: now, updatedAt: now,
+    dueDate, dueTime, notifyTimes, createdAt: now, updatedAt: now,
   }).run()
   return id
+}
+
+/** The UTC instant at which a clock in `tz` shows the given wall time. */
+function wallTimeIn(tz: string, y: number, mo: number, d: number, h: number, mi: number, s: number) {
+  const guess = Date.UTC(y, mo, d, h, mi, s)
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', second: 'numeric',
+  }).formatToParts(guess).map(p => [p.type, Number(p.value)]))
+  const shown = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!)
+  return new Date(guess - (shown - guess))
 }
 
 describe('web push', () => {
@@ -253,6 +265,95 @@ describe('web push', () => {
     await tick(1)
 
     expect(sent.map(push => push.title)).toEqual(['Stretch'])
+  })
+
+  it.each([
+    { dueTime: '00:01', mins: 3 },
+    { dueTime: '00:03', mins: 5 },
+  ])('reminds $mins min before a task due at $dueTime the next day', async ({ dueTime, mins }) => {
+    const tick = startScheduler()
+    const id = addReminder(`[${mins}]`, '2026-12-31', dueTime)
+
+    await tick(new Date(2026, 11, 30, 23, 58, 30))
+    await tick(new Date(2026, 11, 30, 23, 59, 30))
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-${mins}`])
+  })
+
+  it('sends an at-due-time reminder after midnight when the tick at 23:59 is missed', async () => {
+    const tick = startScheduler()
+    const id = addReminder('[0]', '2026-06-01', '23:59')
+
+    await tick(new Date(2026, 5, 2, 0, 0, 30))
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-0`])
+  })
+
+  it('reminds once across the new year, with ticks on both sides of midnight', async () => {
+    const tick = startScheduler()
+    const id = addReminder('[2]', '2027-01-01', '00:01')
+
+    await tick(new Date(2026, 11, 31, 23, 59, 30))
+    await tick(new Date(2027, 0, 1, 0, 0, 30))
+    await tick(new Date(2027, 0, 1, 0, 1, 30))
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-2`])
+  })
+
+  it('reminds across the end of a month', async () => {
+    const tick = startScheduler()
+    const id = addReminder('[60]', '2026-07-01', '00:30')
+
+    await tick(new Date(2026, 5, 30, 23, 29, 30))
+    await tick(new Date(2026, 5, 30, 23, 30, 30))
+
+    expect(sent).toEqual([{ title: 'Send invoice', body: 'Due in 1 hr', tag: `task-${id}-60`, url: '/projects' }])
+  })
+
+  it.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago'])('reminds across midnight in the subscription timezone %s', async (tz) => {
+    const tick = startScheduler()
+    db.update(schema.pushSubscriptions).set({ tz }).run()
+    const id = addReminder('[3]', '2026-06-02', '00:01')
+
+    await tick(wallTimeIn(tz, 2026, 5, 1, 23, 58, 30))
+    await tick(wallTimeIn(tz, 2026, 5, 1, 23, 59, 30))
+    await tick(wallTimeIn(tz, 2026, 5, 2, 0, 0, 30))
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-3`])
+  })
+
+  it('reminds a week ahead, the longest reminder the assistant offers', async () => {
+    const tick = startScheduler()
+    const id = addReminder('[10080]', '2026-06-08', '00:00')
+
+    await tick(new Date(2026, 4, 31, 23, 59, 30))
+    await tick(new Date(2026, 5, 1, 0, 0, 30))
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-10080`])
+  })
+
+  it('sends the subscription-level default reminder across midnight', async () => {
+    const tick = startScheduler()
+    db.update(schema.pushSubscriptions).set({ taskNotifyMinsBefore: 1440 }).run()
+    const id = addReminder(null, '2026-06-03', '00:00')
+
+    await tick(new Date(2026, 5, 1, 23, 59, 30))
+    await tick(new Date(2026, 5, 2, 0, 0, 30))
+
+    expect(sent).toEqual([{ title: 'Send invoice', body: 'Due in 1440 min', tag: `task-${id}`, url: '/projects' }])
+  })
+
+  it('retries after a failed push on the tick past midnight', async () => {
+    const tick = startScheduler()
+    const id = addReminder('[2]', '2026-06-02', '00:01')
+    failOnce.add(`/${SUBSCRIPTION}`)
+
+    await tick(new Date(2026, 5, 1, 23, 59, 30))
+    expect(sent).toEqual([])
+    await tick(new Date(2026, 5, 2, 0, 0, 30))
+    await tick(new Date(2026, 5, 2, 0, 1, 30))
+
+    expect(sent.map(push => push.tag)).toEqual([`task-${id}-2`])
   })
 
   it('reminds about a task before it is due', async () => {
