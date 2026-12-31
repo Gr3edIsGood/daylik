@@ -127,6 +127,21 @@ describe('undo window', () => {
   })
 })
 
+describe('the name in the toast', () => {
+  it('tells deletions apart, and stays on the restored notice', () => {
+    const store = seedTasks('milk', 'bread')
+    const library = useLibraryStore()
+    library.all = [{ id: 'l', title: '', content: `  ${'x'.repeat(500)}`, tags: [] }] as never
+    const pending = usePendingDeletions()
+    store.remove('milk')
+    store.remove('bread')
+    library.remove('l')
+    expect(pending.entries.map(e => e.label)).toEqual(['milk', 'bread', 'x'.repeat(120)])
+    pending.undo(pending.entries[1]!)
+    expect(pending.notices).toMatchObject([{ kind: 'restored', label: 'bread' }])
+  })
+})
+
 describe('failed delete request', () => {
   it.each([403, 404, 500, undefined])('status %s: the item returns to its place with an error', async (statusCode) => {
     const store = seedTasks('a', 'b', 'c')
@@ -138,7 +153,7 @@ describe('failed delete request', () => {
     store.remove('b')
     await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS)
     expect(ids(store.items)).toEqual(['a', 'b', 'c'])
-    expect(usePendingDeletions().notices).toMatchObject([{ kind: 'error', message: 'undo.delete_failed' }])
+    expect(usePendingDeletions().notices).toMatchObject([{ kind: 'error', message: 'undo.delete_failed', label: 'b' }])
   })
 
   it('returns the item when the network is gone for the re-read as well', async () => {

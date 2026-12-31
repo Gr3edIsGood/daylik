@@ -4,7 +4,7 @@ import { useFinanceStore } from '~/stores/finance'
 import type { Transaction } from '~/types'
 
 const props = defineProps<{ transaction: Transaction }>()
-const emit = defineEmits<{ edit: [Transaction]; remove: [string] }>()
+const emit = defineEmits<{ edit: [Transaction]; remove: [id: string, label: string] }>()
 
 const { t } = useI18n()
 const { money } = useCurrency()
@@ -40,6 +40,9 @@ const subtitle = computed(() => {
   return props.transaction.accountId ? accountLabel(account.value) : ''
 })
 
+/** Names the entry in the undo toast; the amount leads, so a long note cannot push it out. */
+const undoLabel = computed(() => [amountText.value, title.value, props.transaction.note].filter(Boolean).join(' · '))
+
 /** Naming the account is redundant when the subtitle already shows the account. */
 const accountName = computed(() => {
   if (isTransfer.value || !props.transaction.note || !props.transaction.accountId) return ''
@@ -71,7 +74,7 @@ const accountName = computed(() => {
       class="icon-btn -mr-3"
       :aria-label="t('common.delete')"
       :title="t('common.delete')"
-      @click="emit('remove', transaction.id)"
+      @click="emit('remove', transaction.id, undoLabel)"
     >
       <Trash2 :size="18" aria-hidden="true" />
     </button>

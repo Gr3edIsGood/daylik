@@ -17,10 +17,10 @@ const now = useNow({ scheduler: tick => useIntervalFn(tick, 100) })
 
 const toasts = computed(() => [
   ...pending.entries.filter(e => !e.sending).map(entry => ({
-    key: entry.key, entry, message: t(`undo.deleted_${entry.kind}`), duration: Infinity,
+    key: entry.key, entry, message: t(`undo.deleted_${entry.kind}`), label: entry.label, duration: Infinity,
   })),
   ...pending.notices.map(notice => ({
-    key: notice.key, entry: null, message: t(notice.message, notice.params ?? {}), duration: NOTICE_MS[notice.kind],
+    key: notice.key, entry: null, message: t(notice.message, notice.params ?? {}), label: notice.label, duration: NOTICE_MS[notice.kind],
   })),
 ].sort((a, b) => b.key - a.key).slice(0, 3))
 
@@ -72,11 +72,13 @@ const viewportStyle = computed(() => isDesktop.value
             <template v-if="toast.entry">{{ toast.message }}</template>
             <span v-else role="alert">{{ toast.message }}</span>
           </UiToastTitle>
+          <p v-if="toast.label" class="truncate pr-1 text-sm leading-5" :title="toast.label">{{ toast.label }}</p>
         </div>
         <!-- Capture: the undo must run before reka's own click handler closes the toast -->
         <UiToastAction
           v-if="toast.entry"
           :alt-text="t('undo.button')"
+          :aria-label="toast.label ? `${t('undo.button')}: ${toast.label}` : undefined"
           class="shrink-0"
           @click.capture="pending.undo(toast.entry)"
         >{{ t('undo.button') }}</UiToastAction>

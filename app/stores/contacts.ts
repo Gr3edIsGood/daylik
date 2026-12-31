@@ -70,7 +70,7 @@ export const useContactsStore = defineStore('contacts', {
     /** Hides the contact; the request goes out after the undo window. */
     remove(id: string) {
       usePendingDeletions().schedule({
-        kind: 'contact', id,
+        kind: 'contact', id, label: this.all.find(c => c.id === id)?.name,
         url: '/api/db/contacts', method: 'POST', body: { _action: 'delete', id },
         settle: () => { this.all = this.all.filter(c => c.id !== id) },
         exists: async () => {
@@ -96,6 +96,7 @@ export const useContactsStore = defineStore('contacts', {
     removeNote(contactId: string, noteId: string) {
       usePendingDeletions().schedule({
         kind: 'contact_note', id: noteId,
+        label: this.all.find(c => c.id === contactId)?.notes.find(n => n.id === noteId)?.content,
         url: '/api/db/contacts', method: 'POST', body: { _action: 'delete_note', noteId },
         settle: () => {
           const contact = this.all.find(c => c.id === contactId)

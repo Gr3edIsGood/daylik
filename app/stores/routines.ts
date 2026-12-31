@@ -88,7 +88,7 @@ export const useRoutinesStore = defineStore('routines', {
     /** Hides the routine; the request goes out after the undo window. */
     remove(id: string) {
       usePendingDeletions().schedule({
-        kind: 'routine', id,
+        kind: 'routine', id, label: this.all.find(r => r.id === id)?.title,
         url: '/api/db/routines', method: 'POST', body: { _action: 'delete', id },
         settle: () => { this.all = this.all.filter(r => r.id !== id) },
         exists: async () => {

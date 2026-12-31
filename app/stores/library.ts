@@ -62,8 +62,9 @@ export const useLibraryStore = defineStore('library', {
 
     /** Hides the item; the request goes out after the undo window. */
     remove(id: string) {
+      const item = this.all.find(i => i.id === id)
       usePendingDeletions().schedule({
-        kind: 'library', id,
+        kind: 'library', id, label: item?.title || item?.content,
         url: '/api/db/library', method: 'POST', body: { _action: 'delete', id },
         settle: () => { this.all = this.all.filter(i => i.id !== id) },
         exists: async () => {

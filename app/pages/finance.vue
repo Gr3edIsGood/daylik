@@ -223,7 +223,7 @@ async function onCategorySave(data: {
 function onCategoryRemove(id: string) {
   showCategoryModal.value = false
   editingCategory.value = null
-  store.removeCategory(id)
+  store.removeCategory(id, categoryLabel(store.categoryById(id)))
 }
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
@@ -247,7 +247,7 @@ async function onAccountSave(data: { name: string, kind: AccountKind, openingBal
 function onAccountRemove(id: string) {
   showAccountModal.value = false
   editingAccount.value = null
-  store.removeAccount(id)
+  store.removeAccount(id, accountLabel(store.accountById(id)))
 }
 
 const managedCategories = computed(() => [...store.expenseCategories, ...store.incomeCategories])

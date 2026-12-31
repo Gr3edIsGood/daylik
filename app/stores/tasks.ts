@@ -162,8 +162,9 @@ export const useTasksStore = defineStore('tasks', {
 
     /** Hides the task; the request goes out after the undo window. */
     remove(id: string) {
+      const task = this.byId(id)
       usePendingDeletions().schedule({
-        kind: 'task', id, projectId: this.byId(id)?.projectId,
+        kind: 'task', id, label: task?.title, projectId: task?.projectId,
         url: '/api/db/tasks', method: 'POST', body: { _action: 'delete', id },
         settle: () => { this.all = this.all.filter(t => t.id !== id) },
         exists: async () => {

@@ -59,7 +59,7 @@ export function useSync() {
           const msg = JSON.parse(e.data as string)
           // A one-off event carries something to show, not only to re-fetch.
           if (msg.type === 'event' && msg.event === 'project_deleted') {
-            pending.notify('info', 'undo.project_deleted_by_owner', { name: String(msg.name ?? '') })
+            pending.notify('info', 'undo.project_deleted_by_owner', { params: { name: String(msg.name ?? '') } })
             return
           }
           if (msg.type !== 'sync') return
