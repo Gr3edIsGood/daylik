@@ -82,12 +82,16 @@ const undoStack = shallowRef<Snapshot[]>([])
 /** Draft actions already written to the stores in this conversation. */
 const applied   = ref(new Set<string>())
 /**
- * A task create that may already have landed: its idempotency key and, once posted, the card
- * as first sent. Keyed by draft id in a Map — ids come from the model, and a plain object
- * would find inherited names such as `constructor` or `__proto__`.
+ * A task create that may already have landed: its idempotency key, once posted the card as
+ * first sent, and the card fields a later create or update carried without the tab learning
+ * whether it landed.
+ * Keyed by draft id in a Map — ids come from the model, and a plain object would find
+ * inherited names such as `constructor` or `__proto__`.
  */
-interface PendingWrite { key: string; sent?: string }
+interface PendingWrite { key: string; sent?: string; updated?: string[] }
 const writeKeys = ref(new Map<string, PendingWrite>())
+/** Task card fields a retried create may still have to bring into the task. */
+const RETRY_FIELDS = ['title', 'description', 'priority', 'dueDate', 'dueTime', 'notifyMins', 'projectId'] as const
 
 /** The turn currently waiting for the server, so it can be cancelled cleanly. */
 interface Inflight { controller: AbortController; before: Snapshot; input: string }
@@ -227,7 +231,8 @@ function hydrate(id: string) {
   applied.value = new Set(Array.isArray(saved.applied) ? saved.applied.filter(s => typeof s === 'string') : [])
   writeKeys.value = new Map(Array.isArray(saved.keys)
     ? saved.keys.filter((e): e is [string, PendingWrite] => Array.isArray(e) && typeof e[0] === 'string'
-      && typeof e[1]?.key === 'string' && (e[1].sent === undefined || typeof e[1].sent === 'string'))
+      && typeof e[1]?.key === 'string' && (e[1].sent === undefined || typeof e[1].sent === 'string')
+      && (e[1].updated === undefined || (Array.isArray(e[1].updated) && e[1].updated.every(f => typeof f === 'string'))))
     : [])
   composer.value = typeof saved.composer === 'string' ? saved.composer : ''
   error.value = saved.interrupted ? 'voice.error_interrupted' : null
@@ -521,37 +526,43 @@ export function useAssistant() {
         // Sorted keys: a draft restored after reload comes back in schema order.
         const card = { ...action, projectId: (action.projectId && createdProjects.get(action.projectId)) || action.projectId }
         const sent = JSON.stringify(card, Object.keys(card).sort())
+        // A retry of a create that may have landed. The keyed create returns the task as the first
+        // request that reached the server wrote it, plus whatever earlier updates of it landed; the
+        // tab can't tell which. So bring into the task each field the user changed on the card since
+        // the first send, and again each field an earlier request carried without an answer, now
+        // with the card's value: it may be in the task even though the card is back to the first
+        // value. Every other field may have been changed on the task meanwhile and stays as it is.
+        const first = pending?.sent === undefined ? null : JSON.parse(pending.sent) as typeof card
+        const fields = !first ? [] : RETRY_FIELDS.filter(k =>
+          pending?.updated?.includes(k) || JSON.stringify(card[k]) !== JSON.stringify(first[k]))
+        // Same columns a fresh create of the edited card would set: null clears a date, time or
+        // description, [] clears reminders. The server stores them independently, so a cleared
+        // time keeps the reminders exactly as a create with no time would.
+        const data: Record<string, unknown> = {}
+        for (const k of fields) {
+          if (k === 'notifyMins') data.notifyTimes = card.notifyMins
+          else if (k !== 'projectId') data[k] = card[k]
+        }
+        if (fields.includes('projectId')) {
+          // Only a project the app knows: never fall back to Inbox for one it can't find.
+          const target = card.projectId === null
+            ? projectsStore.inboxId
+            : [...createdProjects.values(), ...projectsStore.items.map(p => p.id)].find(id => id === card.projectId)
+          if (!target) throw new Error(`Project ${card.projectId ?? 'Inbox'} is not loaded`)
+          data.projectId = target
+        }
         if (pending && pending.sent === undefined) {
           writeKeys.value = new Map(writeKeys.value).set(action.id, { ...pending, sent })
           persist()
         }
-        const task = await tasksStore.add(body, { idempotencyKey: pending?.key })
-        // Edited after a send whose reply was lost: the keyed retry returned the task as first
-        // sent. Apply only what the user changed on the card since then; every other field may
-        // have been changed on the task meanwhile and stays as it is.
-        if (pending?.sent !== undefined && pending.sent !== sent) {
-          const first = JSON.parse(pending.sent) as typeof card
-          const changed = <K extends keyof typeof card>(k: K) => JSON.stringify(card[k]) !== JSON.stringify(first[k])
-          // Same columns a fresh create of the edited card would set: null clears a date, time or
-          // description, [] clears reminders. The server stores them independently, so a cleared
-          // time keeps the reminders exactly as a create with no time would.
-          const data: Record<string, unknown> = {}
-          if (changed('title'))       data.title = card.title
-          if (changed('description')) data.description = card.description
-          if (changed('priority'))    data.priority = card.priority
-          if (changed('dueDate'))     data.dueDate = card.dueDate
-          if (changed('dueTime'))     data.dueTime = card.dueTime
-          if (changed('notifyMins'))  data.notifyTimes = card.notifyMins
-          if (changed('projectId')) {
-            // Only a project the app knows: never fall back to Inbox for one it can't find.
-            const target = card.projectId === null
-              ? projectsStore.inboxId
-              : [...createdProjects.values(), ...projectsStore.items.map(p => p.id)].find(id => id === card.projectId)
-            if (!target) throw new Error(`Project ${card.projectId ?? 'Inbox'} is not loaded`)
-            data.projectId = target
-          }
-          if (Object.keys(data).length) await tasksStore.update(task.id, data as Partial<Task>)
+        else if (pending && fields.length) {
+          // Saved before the requests: the create (if this is the one that lands) or the update
+          // carries these fields, and if its answer is lost too, the next retry sends them again.
+          writeKeys.value = new Map(writeKeys.value).set(action.id, { ...pending, updated: [...new Set([...(pending.updated ?? []), ...fields])] })
+          persist()
         }
+        const task = await tasksStore.add(body, { idempotencyKey: pending?.key })
+        if (fields.length) await tasksStore.update(task.id, data as Partial<Task>)
         return
       }
       case 'update_task': {
