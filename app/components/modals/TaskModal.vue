@@ -104,12 +104,15 @@ async function save() {
   const labels = form.labels.split(',').map((l) => l.trim()).filter(Boolean)
   let saved: Task
   if (props.task) {
-    await tasksStore.update(props.task.id, {
+    const outcome = await tasksStore.update(props.task.id, {
       title: form.title.trim(), description: form.description.trim() || undefined,
       projectId: form.projectId, status: form.status, priority: form.priority,
       dueDate: form.dueDate || undefined, dueTime: form.dueTime || undefined, labels,
       notifyTimes: form.notifyTimes, recurrence: form.recurrence,
     })
+    // Superseded by a newer update of the same task in this tab: the write did
+    // not land, so the modal stays open instead of reporting a saved task.
+    if (outcome !== true) return
     saved = tasksStore.byId(props.task.id)!
   } else {
     saved = await tasksStore.add({
