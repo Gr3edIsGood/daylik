@@ -37,6 +37,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/better-sqlite3": "^9.6.0",
+    "@types/web-push": "^3.6.4",
     "@vite-pwa/nuxt": "^2.0.1",
     "drizzle-kit": "^0.31.11",
     "tailwindcss": "^4.3.5",
