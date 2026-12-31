@@ -2,12 +2,10 @@
 import type { Routine, TaskPriority, RepeatDay } from '~/types'
 import { ALL_DAYS } from '~/types'
 import { useRoutinesStore } from '~/stores/routines'
-import { useUndo }          from '~/composables/useUndo'
 
 const props = defineProps<{ show: boolean; routine?: Routine | null }>()
 const emit  = defineEmits<{ close: []; saved: [Routine] }>()
 const store = useRoutinesStore()
-const undo  = useUndo()
 const { t } = useI18n()
 const weekdays = useWeekdayLabels()
 
@@ -99,15 +97,8 @@ async function save() {
   emit('close')
 }
 
-async function deleteRoutine() {
-  if (!props.routine) return
-  // Only close on success: the store rolled the list back on a failed delete.
-  const result = await undo.track(
-    'routine',
-    () => store.remove(props.routine!.id),
-    undoId => store.restore(undoId),
-  )
-  if (result) emit('close')
+function deleteRoutine() {
+  if (props.routine) { store.remove(props.routine.id); emit('close') }
 }
 </script>
 

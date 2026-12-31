@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import type { ToastRootProps } from "reka-ui"
+import type { ToastRootEmits, ToastRootProps } from "reka-ui"
 import { ToastRoot, useForwardPropsEmits } from "reka-ui"
+
+// reka does not export the event type itself.
+type SwipeEvent = ToastRootEmits["swipeStart"][0]
 
 const props = defineProps<ToastRootProps>()
 const emits = defineEmits<{

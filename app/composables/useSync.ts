@@ -15,14 +15,12 @@ import { useRoutinesStore }  from '~/stores/routines'
 import { useContactsStore }  from '~/stores/contacts'
 import { useLibraryStore }   from '~/stores/library'
 import { useFinanceStore }   from '~/stores/finance'
-import { useUndo }           from '~/composables/useUndo'
+import { usePendingDeletions } from '~/stores/pendingDeletions'
 
 export function useSync() {
   if (!import.meta.client) return
 
   const { loggedIn } = useUserSession()
-  const { t }        = useI18n()
-  const undo         = useUndo()
 
   const tasksStore    = useTasksStore()
   const projectsStore = useProjectsStore()
@@ -30,6 +28,7 @@ export function useSync() {
   const contactsStore = useContactsStore()
   const libraryStore  = useLibraryStore()
   const financeStore  = useFinanceStore()
+  const pending       = usePendingDeletions()
 
   let ws: WebSocket | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -58,12 +57,9 @@ export function useSync() {
       ws.onmessage = (e: MessageEvent) => {
         try {
           const msg = JSON.parse(e.data as string)
-          // One-off events carry something to show, not only to re-fetch:
-          // today only the owner deleting a shared project.
-          if (msg.type === 'event') {
-            if (msg.event === 'project_deleted') {
-              undo.info(t('undo.project_deleted_by_owner', { name: String(msg.name ?? '') }))
-            }
+          // A one-off event carries something to show, not only to re-fetch.
+          if (msg.type === 'event' && msg.event === 'project_deleted') {
+            pending.notify('info', 'undo.project_deleted_by_owner', { name: String(msg.name ?? '') })
             return
           }
           if (msg.type !== 'sync') return

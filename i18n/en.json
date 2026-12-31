@@ -667,7 +667,6 @@
     "empty_title": "Nothing tracked yet",
     "empty_hint": "Type \"spent 450 on groceries\" in the bar at the bottom of the screen, or tap its microphone and say it. You can also add an entry by hand.",
     "empty_period": "No entries for this period",
-    "delete_confirm": "Delete this entry?",
     "budget": "Budget",
     "budget_left": "{amount} left of {budget}",
     "budget_over": "{amount} over budget",
@@ -689,14 +688,12 @@
     "category_color": "Color",
     "monthly_limit": "Monthly budget",
     "monthly_limit_hint": "Empty = no budget for this category",
-    "delete_category_confirm": "Delete this category? Its entries stay but lose the category.",
     "accounts": "Accounts",
     "new_account": "New account",
     "edit_account": "Edit account",
     "account_name": "Name",
     "opening_balance": "Opening balance",
     "opening_balance_hint": "What the account held before you started tracking",
-    "delete_account_confirm": "Delete this account? Its entries stay but lose the account.",
     "kinds": {
       "expense": "Expense",
       "income": "Income",
@@ -758,6 +755,8 @@
   "undo": {
     "button": "Undo",
     "restored": "Restored",
+    "toast_label": "Notification",
+    "region_label": "Notifications ({key})",
     "deleted_task": "Task deleted",
     "deleted_project": "Project deleted",
     "deleted_routine": "Routine deleted",
@@ -769,12 +768,6 @@
     "deleted_account": "Account deleted",
     "deleted_share": "Member access revoked",
     "delete_failed": "Could not delete",
-    "undo_failed": "Could not restore",
-    "undo_expired": "Time is up — the deletion can no longer be undone",
-    "undo_parent_project": "Restore the project first",
-    "undo_parent_contact": "Restore the contact first",
-    "undo_conflict": "Could not restore: the object was changed",
-    "undo_no_access": "No access to restore",
     "project_deleted_by_owner": "Project “{name}” deleted by its owner"
   }
 }

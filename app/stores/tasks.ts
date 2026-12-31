@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { addMonths } from '#shared/dates'
 import { localDateKey } from '~/lib/money'
+import { usePendingDeletions } from './pendingDeletions'
 import type { Task, TaskStatus } from '~/types'
 
 /**
@@ -10,10 +11,6 @@ import type { Task, TaskStatus } from '~/types'
  * back — hence the write sequence the numbered updates carry.
  */
 const updateControllers = new Map<string, AbortController>()
-
-// Where a deleted task sat, per undoId: a restore that could not keep the
-// server-side rowid puts the card back at its old place in the list.
-const undoIndex = new Map<string, { id: string; index: number }>()
 
 function isAborted(err: unknown, controller: AbortController): boolean {
   if (controller.signal.aborted) return true
@@ -33,28 +30,43 @@ function nextRecurrenceDate(dueDate: string | undefined, recurrence: string): st
 
 export const useTasksStore = defineStore('tasks', {
   state: () => ({
-    items:  [] as Task[],
+    /** Everything loaded, including tasks waiting to be deleted. Screens read `items`. */
+    all:    [] as Task[],
     loaded: false,
   }),
 
   getters: {
-    byProject: (s) => (projectId: string) => s.items.filter((t) => t.projectId === projectId),
+    /** Without tasks waiting to be deleted, on their own or with their project. */
+    items: (s): Task[] => {
+      const { hidden } = usePendingDeletions()
+      return hidden.size
+        ? s.all.filter(t => !hidden.has(`task:${t.id}`) && !hidden.has(`project:${t.projectId}`))
+        : s.all
+    },
 
-    byId: (s) => (id: string) => s.items.find((t) => t.id === id),
+    byProject(): (projectId: string) => Task[] {
+      return projectId => this.items.filter(t => t.projectId === projectId)
+    },
 
-    openByProject: (s) => (projectId: string) =>
-      s.items.filter(
-        (t) => t.projectId === projectId && t.status !== 'done' && t.status !== 'skipped',
-      ),
+    byId(): (id: string) => Task | undefined {
+      return id => this.items.find(t => t.id === id)
+    },
 
-    completedByProject: (s) => (projectId: string) =>
-      s.items.filter((t) => t.projectId === projectId && t.status === 'done'),
+    openByProject(): (projectId: string) => Task[] {
+      return projectId => this.items.filter(
+        t => t.projectId === projectId && t.status !== 'done' && t.status !== 'skipped',
+      )
+    },
+
+    completedByProject(): (projectId: string) => Task[] {
+      return projectId => this.items.filter(t => t.projectId === projectId && t.status === 'done')
+    },
   },
 
   actions: {
     async hydrate() {
       if (this.loaded) return
-      this.items = await $fetch('/api/db/tasks')
+      this.all = await $fetch('/api/db/tasks')
       this.loaded = true
     },
 
@@ -62,15 +74,15 @@ export const useTasksStore = defineStore('tasks', {
     async add(data: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>, options: { idempotencyKey?: string } = {}): Promise<Task> {
       const task = await $fetch<Task>('/api/db/tasks', { method: 'POST', body: { ...data, ...options } })
       // A keyed retry can return a task this list already holds.
-      const index = this.items.findIndex(t => t.id === task.id)
-      if (index >= 0) this.items[index] = task
-      else this.items.push(task)
+      const index = this.all.findIndex(t => t.id === task.id)
+      if (index >= 0) this.all[index] = task
+      else this.all.push(task)
       return task
     },
 
     /** Re-reads the task list; a rejected stale write must not leave a stale card on screen. */
     async refresh() {
-      this.items = await $fetch<Task[]>('/api/db/tasks')
+      this.all = await $fetch<Task[]>('/api/db/tasks')
       this.loaded = true
     },
 
@@ -82,7 +94,11 @@ export const useTasksStore = defineStore('tasks', {
      * the server instead of being overwritten by this edit.
      */
     async update(id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>, options: { idempotencyKey?: string; writeSeq?: number } = {}): Promise<boolean | 'stale'> {
-      const previousStatus = this.items.find((t) => t.id === id)?.status
+      const previous = this.all.find((t) => t.id === id)
+      const previousStatus = previous?.status
+      const pending = usePendingDeletions()
+      pending.cancel('task', id)
+      if (previous) pending.cancel('project', previous.projectId)
       const controller = new AbortController()
       updateControllers.get(id)?.abort()
       updateControllers.set(id, controller)
@@ -105,15 +121,15 @@ export const useTasksStore = defineStore('tasks', {
       if (response?.applied === false) {
         // The server's number wins over the card's counter; the refresh
         // brings the actual task (fields and writeSeq) back into the store.
-        const idx = this.items.findIndex((t) => t.id === id)
+        const idx = this.all.findIndex((t) => t.id === id)
         if (idx >= 0 && typeof response.writeSeq === 'number') {
-          this.items[idx] = { ...this.items[idx]!, writeSeq: response.writeSeq }
+          this.all[idx] = { ...this.all[idx]!, writeSeq: response.writeSeq }
         }
         await this.refresh()
         return 'stale'
       }
-      const idx = this.items.findIndex((t) => t.id === id)
-      const current = this.items[idx]
+      const idx = this.all.findIndex((t) => t.id === id)
+      const current = this.all[idx]
       if (!current) return true
       const task: Task = {
         ...current,
@@ -121,7 +137,7 @@ export const useTasksStore = defineStore('tasks', {
         ...(typeof response?.writeSeq === 'number' ? { writeSeq: response.writeSeq } : {}),
         updatedAt: new Date().toISOString(),
       }
-      this.items[idx] = task
+      this.all[idx] = task
       // Completing a recurring task → spawn next occurrence from the saved fields
       if (previousStatus !== 'done' && task.status === 'done' && task.recurrence) {
         await this.add({
@@ -144,40 +160,17 @@ export const useTasksStore = defineStore('tasks', {
       return this.update(id, { status })
     },
 
-    /** Optimistic: the card leaves the list at once; a failed request puts it back at its index. */
-    async remove(id: string): Promise<{ undoId: string } | null> {
-      const index = this.items.findIndex(t => t.id === id)
-      if (index === -1) return null
-      const removed = this.items[index]!
-      this.items.splice(index, 1)
-      try {
-        const res = await $fetch<{ ok: boolean; undoId: string }>('/api/db/tasks', {
-          method: 'POST',
-          body:  { _action: 'delete', id },
-        })
-        undoIndex.set(res.undoId, { id, index })
-        return res
-      }
-      catch (err) {
-        this.items.splice(Math.min(index, this.items.length), 0, removed)
-        throw err
-      }
-    },
-
-    /** Restores a deleted task: re-reads the list, then re-inserts at the old index. */
-    async restore(undoId: string) {
-      await $fetch(`/api/undo/${undoId}`, { method: 'POST' })
-      this.items = await $fetch<Task[]>('/api/db/tasks')
-      this.loaded = true
-      const remembered = undoIndex.get(undoId)
-      if (remembered) {
-        undoIndex.delete(undoId)
-        const at = this.items.findIndex(t => t.id === remembered.id)
-        if (at > 0) {
-          const [item] = this.items.splice(at, 1)
-          this.items.splice(Math.min(remembered.index, this.items.length), 0, item!)
-        }
-      }
+    /** Hides the task; the request goes out after the undo window. */
+    remove(id: string) {
+      usePendingDeletions().schedule({
+        kind: 'task', id, projectId: this.byId(id)?.projectId,
+        url: '/api/db/tasks', method: 'POST', body: { _action: 'delete', id },
+        settle: () => { this.all = this.all.filter(t => t.id !== id) },
+        exists: async () => {
+          await this.refresh()
+          return this.all.some(t => t.id === id)
+        },
+      })
     },
   },
 })

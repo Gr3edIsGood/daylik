@@ -337,22 +337,3 @@ sqlite.exec(`
 if (!existingCols('payments').includes('period_ends_at')) {
   sqlite.exec(`ALTER TABLE payments ADD COLUMN period_ends_at INTEGER`)
 }
-
-// ─── Undo deletions ───────────────────────────────────────────────────────────
-// A recent deletion is held as a JSON snapshot of whole rows (including rowid)
-// for 60 s, so the interface can offer a 10 s undo with a safety margin for
-// hover/blur pauses and slow networks. Restored rows keep their old ids.
-sqlite.exec(`
-  CREATE TABLE IF NOT EXISTS deletion_undo (
-    id           TEXT PRIMARY KEY,      -- undoId handed to the client
-    user_id      TEXT NOT NULL,         -- who deleted it; only they can restore
-    kind         TEXT NOT NULL,         -- task | project | routine | contact | contact_note | library | transaction | category | account | share
-    target_id    TEXT NOT NULL,
-    payload      TEXT,                  -- JSON [{ table, rows }]; NULL once restored
-    created_at   INTEGER NOT NULL,      -- epoch ms
-    expires_at   INTEGER NOT NULL,      -- created_at + 60 s (epoch ms)
-    restored_at  INTEGER,               -- epoch ms when the undo was used
-    push_sent_at INTEGER                -- epoch ms; project deletion push was sent to members exactly once
-  );
-  CREATE INDEX IF NOT EXISTS idx_deletion_undo_expires ON deletion_undo(expires_at);
-`)

@@ -123,10 +123,6 @@ export function restoreAccountData(userId: string, target: AccountData, expected
       const current = readAccountData(userId)
       if (JSON.stringify(current) !== expected) throw new BackupRestoreConflict('Account changed during restore')
 
-      // A pending undo would insert pre-restore rows over the restored data,
-      // so a backup restore cancels everything the user could still undo.
-      sqlite.prepare('DELETE FROM deletion_undo WHERE user_id = @userId').run({ userId })
-
       // A project collaborators use is neither deleted from under them nor
       // brought back, which would revive grants its owner had left behind.
       const linked = sqlite.prepare<{ project: string; userId: string }, number>(`

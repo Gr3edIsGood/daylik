@@ -23,7 +23,7 @@ afterEach(() => {
 
 function seedTask(task: Partial<Task>) {
   const store = useTasksStore()
-  store.items = [{
+  store.all = [{
     id: 'old', projectId: 'p', title: 'Оплатить аренду', status: 'todo', priority: 'medium',
     labels: [], dueTime: '09:00', createdAt: '', updatedAt: '', ...task,
   }]

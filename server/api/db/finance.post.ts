@@ -1,7 +1,6 @@
 import { db } from '../../db/index'
 import { financeAccounts, financeCategories, transactions } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
-import { deleteWithUndo } from '../../utils/deletionUndo'
 
 /**
  * Finance mutations for all three entities behind one route.
@@ -72,12 +71,11 @@ export default defineEventHandler(async (event) => {
     case 'transaction': {
       if (action === 'delete') {
         const id = requireId(body)
-        const exists = db.select({ id: transactions.id }).from(transactions)
-          .where(and(eq(transactions.id, id), eq(transactions.userId, userId))).get()
-        if (!exists) throw createError({ statusCode: 404, statusMessage: 'Transaction not found' })
-        const { undoId } = deleteWithUndo(userId, 'transaction', id, crypto.randomUUID())
+        db.delete(transactions)
+          .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
+          .run()
         broadcastSync(userId, 'finance')
-        return { ok: true, undoId }
+        return { ok: true }
       }
 
       if (action === 'update') {
@@ -119,12 +117,11 @@ export default defineEventHandler(async (event) => {
     case 'category': {
       if (action === 'delete') {
         const id = requireId(body)
-        const exists = db.select({ id: financeCategories.id }).from(financeCategories)
-          .where(and(eq(financeCategories.id, id), eq(financeCategories.userId, userId))).get()
-        if (!exists) throw createError({ statusCode: 404, statusMessage: 'Category not found' })
-        const { undoId } = deleteWithUndo(userId, 'category', id, crypto.randomUUID())
+        db.delete(financeCategories)
+          .where(and(eq(financeCategories.id, id), eq(financeCategories.userId, userId)))
+          .run()
         broadcastSync(userId, 'finance')
-        return { ok: true, undoId }
+        return { ok: true }
       }
 
       if (action === 'update') {
@@ -162,12 +159,11 @@ export default defineEventHandler(async (event) => {
     case 'account': {
       if (action === 'delete') {
         const id = requireId(body)
-        const exists = db.select({ id: financeAccounts.id }).from(financeAccounts)
-          .where(and(eq(financeAccounts.id, id), eq(financeAccounts.userId, userId))).get()
-        if (!exists) throw createError({ statusCode: 404, statusMessage: 'Account not found' })
-        const { undoId } = deleteWithUndo(userId, 'account', id, crypto.randomUUID())
+        db.delete(financeAccounts)
+          .where(and(eq(financeAccounts.id, id), eq(financeAccounts.userId, userId)))
+          .run()
         broadcastSync(userId, 'finance')
-        return { ok: true, undoId }
+        return { ok: true }
       }
 
       if (action === 'update') {

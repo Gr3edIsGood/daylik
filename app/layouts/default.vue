@@ -6,6 +6,7 @@ import { useRoutinesStore } from '~/stores/routines'
 import { useContactsStore } from '~/stores/contacts'
 import { useLibraryStore }  from '~/stores/library'
 import { useFinanceStore }  from '~/stores/finance'
+import { usePendingDeletions } from '~/stores/pendingDeletions'
 import { SUPPORTED_CURRENCIES } from '~/lib/money'
 import { pendingPlusPayment } from '~/lib/plusPayment'
 
@@ -15,6 +16,7 @@ const routinesStore = useRoutinesStore()
 const contactsStore = useContactsStore()
 const libraryStore  = useLibraryStore()
 const financeStore  = useFinanceStore()
+const pendingDeletions = usePendingDeletions()
 
 const { clear: clearSession, session, loggedIn } = useUserSession()
 const { isDark, toggleDark }  = useTheme()
@@ -64,6 +66,8 @@ function formatPasskeyDate(str: string) {
 }
 
 async function logout() {
+  // Deletions still in their undo window belong to this session: send them now.
+  await pendingDeletions.flush()
   await clearSession()
   // Sign-out is only reachable from inside the settings sheet, so it is always
   // left open. useAppState's refs are module-level singletons that outlive the
@@ -81,6 +85,7 @@ async function logout() {
   contactsStore.$reset()
   libraryStore.$reset()
   financeStore.$reset()
+  pendingDeletions.$reset()
   await navigateTo('/auth')
 }
 

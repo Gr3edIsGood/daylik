@@ -1,7 +1,6 @@
 import { db } from '../../db/index'
 import { contacts, contactNotes } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
-import { deleteWithUndo } from '../../utils/deletionUndo'
 
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
@@ -20,12 +19,10 @@ export default defineEventHandler(async (event) => {
   }
 
   if (body._action === 'delete') {
-    const exists = db.select({ id: contacts.id }).from(contacts)
-      .where(and(eq(contacts.id, body.id), eq(contacts.userId, userId))).get()
-    if (!exists) throw createError({ statusCode: 404, message: 'Contact not found' })
-    const { undoId } = deleteWithUndo(userId, 'contact', body.id, crypto.randomUUID())
+    db.delete(contactNotes).where(and(eq(contactNotes.contactId, body.id), eq(contactNotes.userId, userId))).run()
+    db.delete(contacts).where(and(eq(contacts.id, body.id), eq(contacts.userId, userId))).run()
     broadcastSync(userId, 'contacts')
-    return { ok: true, undoId }
+    return { ok: true }
   }
 
   if (body._action === 'add_note') {
@@ -36,12 +33,9 @@ export default defineEventHandler(async (event) => {
   }
 
   if (body._action === 'delete_note') {
-    const exists = db.select({ id: contactNotes.id }).from(contactNotes)
-      .where(and(eq(contactNotes.id, body.noteId), eq(contactNotes.userId, userId))).get()
-    if (!exists) throw createError({ statusCode: 404, message: 'Note not found' })
-    const { undoId } = deleteWithUndo(userId, 'contact_note', body.noteId, crypto.randomUUID())
+    db.delete(contactNotes).where(and(eq(contactNotes.id, body.noteId), eq(contactNotes.userId, userId))).run()
     broadcastSync(userId, 'contacts')
-    return { ok: true, undoId }
+    return { ok: true }
   }
 
   const row = {

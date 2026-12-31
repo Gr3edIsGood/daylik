@@ -1,7 +1,6 @@
 import { db } from '../../db/index'
 import { routines, routineCompletions, routineStreaks } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
-import { deleteWithUndo } from '../../utils/deletionUndo'
 
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
@@ -25,14 +24,10 @@ export default defineEventHandler(async (event) => {
   }
 
   if (body._action === 'delete') {
-    // Kept in the snapshot with the routine: completions (the check-mark
-    // history) and the streak row, which the old delete left behind.
-    const exists = db.select({ id: routines.id }).from(routines)
-      .where(and(eq(routines.id, body.id), eq(routines.userId, userId))).get()
-    if (!exists) throw createError({ statusCode: 404, message: 'Routine not found' })
-    const { undoId } = deleteWithUndo(userId, 'routine', body.id, crypto.randomUUID())
+    db.delete(routines).where(and(eq(routines.id, body.id), eq(routines.userId, userId))).run()
+    db.delete(routineStreaks).where(and(eq(routineStreaks.routineId, body.id), eq(routineStreaks.userId, userId))).run()
     broadcastSync(userId, 'routines')
-    return { ok: true, undoId }
+    return { ok: true }
   }
 
   if (body._action === 'toggle_completion') {

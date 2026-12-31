@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ProjectShare } from '~/types'
-import { useUndo } from '~/composables/useUndo'
+import { usePendingDeletions } from '~/stores/pendingDeletions'
 
 const props = defineProps<{ show: boolean; projectId: string; projectName: string }>()
 const emit  = defineEmits<{ close: [] }>()
@@ -8,10 +8,11 @@ const emit  = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 
 // ── State ─────────────────────────────────────────────────────────────────────
-const undo = useUndo()
-
 const permission = ref<'view' | 'edit'>('edit')
-const shares     = ref<ProjectShare[]>([])
+// Shared by every opening of this project's dialog: a revoke may finish after
+// the page that started it is gone.
+const shares     = useState<ProjectShare[]>(`project-shares:${props.projectId}`, () => [])
+const pending    = usePendingDeletions()
 const generating = ref(false)
 const copied     = ref(false)
 const loading    = ref(false)
@@ -19,7 +20,8 @@ const loading    = ref(false)
 const pendingShare = computed(() =>
   shares.value.find(s => s.status === 'pending' && s.permission === permission.value),
 )
-const acceptedMembers = computed(() => shares.value.filter(s => s.status === 'accepted'))
+const acceptedMembers = computed(() =>
+  shares.value.filter(s => s.status === 'accepted' && !pending.hidden.has(`share:${s.id}`)))
 
 // ── Load ──────────────────────────────────────────────────────────────────────
 watch(() => props.show, async (v) => {
@@ -63,21 +65,15 @@ function linkUrl(token: string) {
 }
 
 // ── Revoke ───────────────────────────────────────────────────────────────────
-async function revoke(shareId: string) {
-  try {
-    const res = await $fetch<{ ok: boolean; undoId: string }>(`/api/share/${shareId}`, { method: 'DELETE' })
-    shares.value = shares.value.filter(s => s.id !== shareId)
-    if (res?.undoId) {
-      // The revoked member's app re-reads projects/tasks over WebSocket; the
-      // owner only needs the member list back here.
-      undo.add('share', t('undo.deleted_share'), res.undoId, async () => {
-        shares.value = await $fetch<ProjectShare[]>(`/api/share/project/${props.projectId}`)
-      })
-    }
-  }
-  catch {
-    undo.info(t('undo.delete_failed'))
-  }
+/** Hides the member; the request goes out after the undo window. */
+function revoke(shareId: string) {
+  const { projectId } = props
+  pending.schedule({
+    kind: 'share', id: shareId,
+    url: `/api/share/${shareId}`, method: 'DELETE',
+    settle: () => { shares.value = shares.value.filter(s => s.id !== shareId) },
+    exists: async () => (await $fetch<ProjectShare[]>(`/api/share/project/${projectId}`)).some(s => s.id === shareId),
+  })
 }
 </script>
 

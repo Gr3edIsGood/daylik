@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { Search, Plus, Star, BookOpen, FileText, Book, Quote } from '@lucide/vue'
 import { useLibraryStore } from '~/stores/library'
-import { useUndo }         from '~/composables/useUndo'
 import type { LibraryItem, LibraryItemType } from '~/types'
 
 const libraryStore = useLibraryStore()
-const undo         = useUndo()
 const { t, locale } = useI18n()
 const localeMap: Record<string, string> = { en: 'en-US', ru: 'ru-RU' }
 
@@ -35,18 +33,6 @@ const form = reactive({
 function resetForm() {
   Object.assign(form, { type: 'note', title: '', content: '', source: '', tags: '', favorite: false })
   editingItem.value = null
-}
-
-// Only close the form on success: on a failed delete the store has already
-// put the item back and the toast says what went wrong.
-async function removeItem() {
-  if (!editingItem.value) return
-  const result = await undo.track(
-    'library',
-    () => libraryStore.remove(editingItem.value!.id),
-    undoId => libraryStore.restore(undoId),
-  )
-  if (result) { showModal.value = false; resetForm() }
 }
 
 function openAdd()  { resetForm(); showModal.value = true }
@@ -214,7 +200,7 @@ function metaLine(item: LibraryItem) {
             variant="ghost"
             class="h-11 text-base text-destructive hover:bg-destructive/10 hover:text-destructive"
             :disabled="saving"
-            @click="removeItem"
+            @click="libraryStore.remove(editingItem.id); showModal = false; resetForm()"
           >{{ t('common.delete') }}</UiButton>
           <UiButton class="h-11 flex-1 text-base" :disabled="saving || !form.content.trim()" @click="saveItem">
             <span v-if="saving" class="spinner h-4 w-4" />
