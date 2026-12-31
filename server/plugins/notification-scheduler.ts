@@ -14,7 +14,7 @@
 
 import { db } from '../db/index'
 import { routines, tasks, pushSubscriptions } from '../db/schema'
-import { eq, and, isNotNull, inArray } from 'drizzle-orm'
+import { eq, and, isNotNull, gte } from 'drizzle-orm'
 import { sendNotification, setVapidDetails } from 'web-push'
 
 function pad2(n: number) { return String(n).padStart(2, '0') }
@@ -103,7 +103,7 @@ async function sendPush(sub: { endpoint: string; p256dh: string; auth: string },
 // ── Task reminder de-duplication ──────────────────────────────────────────────
 // A reminder matches during a two-minute window, so consecutive ticks both see
 // it. Remember reminders sent (or in flight) per subscription, keyed by the
-// task's due date as well, and forget them once that date leaves the query window.
+// task's due date as well, and forget them once that date falls below the query window.
 // Process memory only: a restart between two ticks can still repeat one reminder.
 
 const sentReminders = new Map<string, string>()  // key → task dueDate
@@ -158,25 +158,27 @@ async function tick() {
   }
 
   // ── Tasks ─────────────────────────────────────────────────────────────────────
-  // A user's "today" can differ from the server's by ±1 day around midnight,
-  // so query a 3-day window and match the exact date per subscription tz.
-  const dateWindow = [-1, 0, 1].map((off) => {
-    const d = new Date()
-    d.setDate(d.getDate() + off)
-    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
-  })
+  // A reminder can be any number of minutes (days) before the due time, so
+  // every task due from the earliest date any timezone can still call
+  // "yesterday" onwards is a candidate. A subscription's date trails the
+  // server's by at most two days (UTC+14 vs UTC−12), and a reminder at 0 min
+  // may still match one minute after a due time of 23:59: three days back.
+  const from = new Date()
+  from.setDate(from.getDate() - 3)
+  const minDueDate = `${from.getFullYear()}-${pad2(from.getMonth() + 1)}-${pad2(from.getDate())}`
   for (const [key, dueDate] of sentReminders) {
-    if (!dateWindow.includes(dueDate)) sentReminders.delete(key)
+    if (dueDate < minDueDate) sentReminders.delete(key)
   }
 
   const windowTasks = db.select().from(tasks)
-    .where(and(isNotNull(tasks.dueTime), inArray(tasks.dueDate, dateWindow)))
+    .where(and(isNotNull(tasks.dueTime), gte(tasks.dueDate, minDueDate)))
     .all()
 
   for (const task of windowTasks) {
     if (task.status === 'done' || task.status === 'skipped') continue
     const [h, m]     = task.dueTime!.split(':').map(Number)
     const dueMinutes = h * 60 + m
+    const dueDay     = Date.parse(task.dueDate!) / 86_400_000  // whole days since epoch
 
     const subs = db.select().from(pushSubscriptions)
       .where(eq(pushSubscriptions.userId, task.userId)).all()
@@ -186,8 +188,8 @@ async function tick() {
 
     for (const sub of subs) {
       const ctx = ctxForTz(sub.tz, tzCache)
-      if (task.dueDate !== ctx.today) continue
-      const diff = dueMinutes - ctx.nowMinutes
+      // Minutes until due on the subscription's wall clock, across date changes.
+      const diff = (dueDay - Date.parse(ctx.today) / 86_400_000) * 1440 + dueMinutes - ctx.nowMinutes
 
       if (taskNotifyMins.length > 0) {
         // New style: each value in the task's notifyTimes array
