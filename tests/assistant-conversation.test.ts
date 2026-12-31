@@ -60,11 +60,13 @@ async function settle() {
 const counters = vi.hoisted(() => ({
   project: 0, projectList: [] as Array<{ id: string }>, task: 0, failTask: false, addTask: vi.fn<(body: { title: string; projectId: string; idempotencyKey?: string }) => Promise<unknown>>(),
   updateTask: vi.fn<(id: string, data: Record<string, unknown>) => Promise<unknown>>(),
+  /** Set by a test that keeps created projects in its SQLite. */
+  addProject: undefined as undefined | ((data: { name: string }) => Promise<{ id: string }>),
 }))
 
 vi.mock('../app/stores/projects', () => ({
   useProjectsStore: () => ({
-    add: async () => ({ id: `project-${++counters.project}` }),
+    add: async (data: { name: string }) => counters.addProject?.(data) ?? { id: `project-${++counters.project}` },
     // Empty unless a test fills it: the list the app resolves project ids against.
     items: counters.projectList,
     inboxId: 'inbox',
@@ -115,6 +117,7 @@ async function fresh() {
 beforeEach(() => {
   counters.project = 0
   counters.projectList.length = 0
+  counters.addProject = undefined
   counters.task = 0
   counters.addTask.mockReset()
   counters.updateTask.mockReset()
@@ -340,13 +343,15 @@ async function taskEndpoint() {
     const { default: post } = await import('../server/api/db/tasks.post')
     sql.exec(`INSERT INTO projects (id,user_id,name,created_at,updated_at)
       VALUES ('inbox','u1','Inbox','',''), ('inbox-u1','u1','Inbox','',''), ('inbox-u2','u2','Inbox','',''),
-        ('project-1','u1','Office','',''), ('p-office','u1','Office','',''), ('p-home','u1','Home','',''), ('p-gone','u1','Gone','','')`)
+        ('project-1','u1','Office','',''), ('p-office','u1','Office','',''), ('p-home','u1','Home','',''), ('p-gone','u1','Gone','',''),
+        ('p-away','u1','Away','','')`)
     return {
       // Through JSON, as over HTTP: values that don't serialize are dropped, not passed on.
       post: (body: unknown, userId = 'u1') => post({ body: JSON.parse(JSON.stringify(body)), userId } as Parameters<typeof post>[0]),
       titles: () => sql.prepare('SELECT title FROM tasks ORDER BY rowid').pluck().all(),
       idOf: (title: string) => sql.prepare('SELECT id FROM tasks WHERE title = ?').pluck().get(title) as string,
       rows: () => sql.prepare('SELECT title, project_id AS projectId, due_date AS dueDate, due_time AS dueTime, priority FROM tasks ORDER BY rowid').all(),
+      sql,
       close: () => sql.close(),
     }
   }
@@ -752,6 +757,99 @@ describe('assistant with Nuxt session already loaded', () => {
     }
   })
 
+  /** The next update commits in SQLite, then its reply is lost. */
+  function loseUpdateReply(endpoint: Awaited<ReturnType<typeof taskEndpoint>>) {
+    counters.updateTask.mockImplementationOnce(async (id, data) => {
+      await endpoint.post({ _action: 'update', id, ...data })
+      throw new Error('update reply lost after SQLite commit')
+    })
+  }
+
+  /** Edit → apply with the update reply lost → reload → `back` → apply. */
+  async function revertAfterLostUpdate(b: Partial<DraftAction>, edit: Partial<DraftAction>, back: Partial<DraftAction>, list: string[] = []) {
+    const endpoint = await taskEndpoint()
+    counters.projectList.push(...list.map(id => ({ id })))
+    const restored = await loseSecondReply(endpoint, 't2', b)
+    restored.update('t2', edit)
+    loseUpdateReply(endpoint)
+    expect(await restored.apply()).toBe(false)
+    const again = await boot()
+    expect(again.draft.value).toMatchObject([edit])
+    again.update('t2', back)
+    return { endpoint, saved: await again.apply() }
+  }
+
+  it('brings a field back when the user reverts an edit whose update reply was lost', async () => {
+    const { endpoint, saved } = await revertAfterLostUpdate({}, { title: 'B edited' }, { title: 'B' })
+    try {
+      expect(saved).toBe(true)
+      expect(endpoint.rows()).toMatchObject([{ title: 'A' }, { title: 'B' }])
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('brings date and time back when the user reverts clearing them after a lost update reply', async () => {
+    const due = { dueDate: '2027-01-05', dueTime: '10:00' }
+    const { endpoint, saved } = await revertAfterLostUpdate(due, { dueDate: null, dueTime: null }, due)
+    try {
+      expect(saved).toBe(true)
+      expect(endpoint.rows()[1]).toMatchObject({ title: 'B', ...due })
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('moves the task back when the user reverts a project change after a lost update reply', async () => {
+    const { endpoint, saved } = await revertAfterLostUpdate(
+      { projectId: 'p-office' }, { projectId: 'p-home' }, { projectId: 'p-office' }, ['p-office', 'p-home'])
+    try {
+      expect(saved).toBe(true)
+      expect(endpoint.rows()[1]).toMatchObject({ title: 'B', projectId: 'p-office' })
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('a second edit after a lost update reply leaves a date changed elsewhere alone', async () => {
+    const endpoint = await taskEndpoint()
+    try {
+      const restored = await loseSecondReply(endpoint, 't2', { dueDate: '2027-01-05' })
+      restored.update('t2', { title: 'B edited' })
+      loseUpdateReply(endpoint)
+      expect(await restored.apply()).toBe(false)
+      await endpoint.post({ _action: 'update', id: endpoint.idOf('B edited'), dueDate: '2027-03-03' })
+      const again = await boot()
+      again.update('t2', { title: 'B third' })
+      expect(await again.apply()).toBe(true)
+      expect(endpoint.rows()).toMatchObject([{ title: 'A' }, { title: 'B third', dueDate: '2027-03-03' }])
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
+  it('reverting after an update that never reached the server leaves one correct task', async () => {
+    const endpoint = await taskEndpoint()
+    try {
+      const restored = await loseSecondReply(endpoint, 't2')
+      restored.update('t2', { title: 'B edited' })
+      counters.updateTask.mockRejectedValueOnce(new Error('offline before the request left'))
+      expect(await restored.apply()).toBe(false)
+      const again = await boot()
+      again.update('t2', { title: 'B' })
+      expect(await again.apply()).toBe(true)
+      expect(endpoint.rows()).toMatchObject([{ title: 'A' }, { title: 'B' }])
+      expect(endpoint.rows()).toHaveLength(2)
+    }
+    finally {
+      endpoint.close()
+    }
+  })
+
   it('does not reuse a pending key when a new turn puts a different task under the same id', async () => {
     const chat = await boot()
     const endpoint = await taskEndpoint()
@@ -810,4 +908,165 @@ describe('assistant with Nuxt session already loaded', () => {
     expect(counters.project).toBe(1)
     expect(counters.task).toBe(1)
   })
+})
+
+/**
+ * Every short chain of lost replies, failed requests, edits, reverts, changes made elsewhere and
+ * reloads, ended by one successful apply, against the real handler on SQLite. Steps:
+ *   LC / LU / FB  apply: the create commits and its reply is lost / the update commits and its reply
+ *                 is lost / the first request fails before it reaches the server; a trailing R reloads
+ *   E* / V*       edit a field on the card / put it back to its first value
+ *   F*            change a field of the task elsewhere (never one the user edits in that chain)
+ * Fields: t = title, d = date with time, p = project (existing, or created by the same apply).
+ */
+describe('lost replies in every short chain', () => {
+  type Field = 't' | 'd' | 'p'
+  type Values = { title?: string; dueDate?: string | null; dueTime?: string | null; projectId?: string | null }
+  const FIELDS: Field[] = ['t', 'd', 'p']
+  const STEPS = ['LC', 'LCR', 'LU', 'LUR', 'FB', 'FBR', ...FIELDS.flatMap(f => [`E${f}`, `V${f}`, `F${f}`])]
+  const EDIT: Record<Field, Values> = { t: { title: 'T edited' }, d: { dueDate: '2027-02-02', dueTime: null }, p: { projectId: 'p-home' } }
+  const ELSEWHERE: Record<Field, Values> = { t: { title: 'T elsewhere' }, d: { dueDate: '2027-03-03', dueTime: '18:30' }, p: { projectId: 'p-away' } }
+
+  /** Chains of 2–4 steps that start with an apply and in which every step can matter. */
+  function chains(): string[][] {
+    const out: string[][] = []
+    const grow = (chain: string[]) => {
+      if (chain.length >= 2) out.push(chain)
+      if (chain.length === 4) return
+      const row = chain.some(s => s.startsWith('LC'))
+      const edited = new Set<string>()
+      for (const s of chain) {
+        if (s[0] === 'E') edited.add(s[1]!)
+        if (s[0] === 'V') edited.delete(s[1]!)
+      }
+      for (const s of STEPS) {
+        const f = s[1]!
+        const fits = !chain.length ? /^(LC|FB)/.test(s)
+          : s.startsWith('LU') ? row && (edited.size > 0 || chain.some(c => c[0] === 'V'))
+          : s[0] === 'E' ? !edited.has(f) && !chain.includes(`F${f}`)
+          : s[0] === 'V' ? edited.has(f)
+          : s[0] === 'F' ? row && !chain.includes(s) && !chain.includes(`E${f}`)
+          : true
+        if (fits) grow([...chain, s])
+      }
+    }
+    grow([])
+    return out
+  }
+
+  it('ends every chain with one task holding the card\'s fields and the changes made elsewhere', async () => {
+    vi.resetModules()
+    watchers = []
+    const endpoint = await taskEndpoint()
+    try {
+      const { useAssistant, __assistantTest } = await fresh()
+      counters.projectList.push(...['p-office', 'p-home', 'p-away'].map(id => ({ id })))
+      let projects = 0
+      counters.addProject = async ({ name }) => {
+        const id = `made-${++projects}`
+        endpoint.sql.prepare(`INSERT INTO projects (id,user_id,name,created_at,updated_at) VALUES (?,'u1',?,'','')`).run(id, name)
+        counters.projectList.push({ id })
+        return { id }
+      }
+      let mode = 'ok'
+      let fired = false
+      counters.addTask.mockImplementation(async (body) => {
+        if (mode === 'FB' && !fired) { fired = true; throw new Error('offline') }
+        const task = await endpoint.post(body)
+        if (mode === 'LC' && !fired) { fired = true; throw new Error('create reply lost') }
+        return task
+      })
+      counters.updateTask.mockImplementation(async (id, data) => {
+        if (mode === 'FB' && !fired) { fired = true; throw new Error('offline') }
+        await endpoint.post({ _action: 'update', id, ...data })
+        if (mode === 'LU' && !fired) { fired = true; throw new Error('update reply lost') }
+      })
+      const rowsOf = (tag: string) => endpoint.sql.prepare(
+        'SELECT id, title, due_date AS dueDate, due_time AS dueTime, project_id AS projectId FROM tasks WHERE description = ?').all(tag) as
+        Array<Required<Values> & { id: string }>
+
+      /** Runs one chain; returns a failure, 'skip' when an injected failure never got its request, or null. */
+      async function run(chain: string[], made: boolean): Promise<string | null> {
+        const tag = `${made ? 'project created by the apply' : 'existing project'}: ${chain.join(' ')}`
+        store.clear()
+        __assistantTest({ reset: true })
+        let chat = useAssistant()
+        const card: Record<Field, Values> = { t: { title: 'T' }, d: { dueDate: '2027-01-05', dueTime: '10:00' }, p: { projectId: made ? 'pc' : 'p-office' } }
+        sendTurn.mockResolvedValueOnce(reply(
+          ...(made ? [{ id: 'pc', type: 'create_project', name: tag, description: null } as DraftAction] : []),
+          { ...paint, id: 'tb', description: tag, ...card.t, ...card.d, ...card.p } as DraftAction,
+        ))
+        await chat.send('Plan it')
+        const first = { ...card }
+        const touched = new Set<Field>()
+        const elsewhere: Partial<Record<Field, Values>> = {}
+        const noteEdits = () => {
+          for (const f of FIELDS) if (JSON.stringify(card[f]) !== JSON.stringify(first[f])) touched.add(f)
+        }
+        let applies = 0
+        for (const step of chain) {
+          const f = step[1] as Field
+          if (/^(LC|LU|FB)/.test(step)) {
+            noteEdits()
+            mode = step.slice(0, 2)
+            fired = false
+            const saved = await chat.apply()
+            if (!fired) return saved ? 'skip' : `${tag}: apply failed with nothing injected (${chat.error.value})`
+            if (saved) return `${tag}: «Saved!» after a failed write`
+            if (made && !applies++) {
+              const id = endpoint.sql.prepare('SELECT id FROM projects WHERE name = ?').pluck().get(tag) as string
+              first.p = card.p = { projectId: id }
+            }
+            if (step.endsWith('R')) {
+              flushWatchers()
+              __assistantTest({ reset: true })
+              chat = useAssistant()
+            }
+          }
+          else if (step[0] === 'E' || step[0] === 'V') {
+            card[f] = step[0] === 'E' ? EDIT[f] : first[f]
+            chat.update('tb', card[f] as Partial<DraftAction>)
+          }
+          else {
+            await endpoint.post({ _action: 'update', id: rowsOf(tag)[0]!.id, ...ELSEWHERE[f] })
+            elsewhere[f] = ELSEWHERE[f]
+          }
+        }
+        noteEdits()
+        mode = 'ok'
+        if (!await chat.apply()) return `${tag}: the last apply failed (${chat.error.value})`
+        if (chat.draft.value.some(a => a.id === 'tb')) return `${tag}: «Saved!» with the card still in the draft`
+        const rows = rowsOf(tag)
+        if (rows.length !== 1) return `${tag}: ${rows.length} task rows`
+        if (made) {
+          const count = endpoint.sql.prepare('SELECT count(*) FROM projects WHERE name = ?').pluck().get(tag)
+          if (count !== 1) return `${tag}: ${count} projects`
+        }
+        const want = Object.assign({}, ...FIELDS.map(f => (touched.has(f) ? card[f] : elsewhere[f] ?? first[f]))) as Values
+        const got = rows[0]!
+        const keys = ['title', 'dueDate', 'dueTime', 'projectId'] as const
+        if (keys.some(k => got[k] !== want[k])) {
+          return `${tag}: row ${JSON.stringify(keys.map(k => got[k]))}, expected ${JSON.stringify(keys.map(k => want[k]))}`
+        }
+        return null
+      }
+
+      const failures: string[] = []
+      const ran: string[] = []
+      for (const made of [false, true]) {
+        for (const chain of chains()) {
+          const result = await run(chain, made)
+          if (result === 'skip') continue
+          ran.push(`${made ? 'created' : 'existing'}: ${chain.join(' ')}`)
+          if (result) failures.push(result)
+        }
+      }
+      expect(failures).toEqual([])
+      // The chain the sixth review found, for both kinds of project.
+      expect(ran).toEqual(expect.arrayContaining(['existing: LCR Et LUR Vt', 'created: LCR Ep LUR Vp']))
+    }
+    finally {
+      endpoint.close()
+    }
+  }, 60_000) // ~5000 chains: about 8 s on an idle machine, three times that under load
 })
