@@ -2,10 +2,12 @@
 import { ArrowUp, Check, LoaderCircle, MessageCircleQuestion, Mic, Pencil, Square } from '@lucide/vue'
 import { ASSISTANT_LIMITS } from '#shared/assistant'
 import { PLUS_LIMITS } from '#shared/plus'
+import { duringRecording } from '~/composables/usePwa'
 import { SpeechError, type SpeechErrorCode } from '~/composables/useSpeech'
 import {
   asrDownloadBytes,
   asrDownloadFailed,
+  asrModelSaved,
   asrModelState,
   asrProgress,
   cancelAsrDownload,
@@ -144,7 +146,7 @@ function editLast() {
 // Speech is recognized on the device; the text lands in the composer, and
 // nothing leaves the device until the user sends it.
 
-/** The user tapped the mic before the recognition model was on the device. */
+/** The user tapped the mic while recognition wasn't ready: no model on the device, or it didn't start. */
 const modelOffer = ref(false)
 const downloadMb = computed(() => Math.round(asrDownloadBytes.value / 1e6))
 const downloadPercent = computed(() => Math.round(asrProgress.value * 100))
@@ -159,7 +161,7 @@ async function startRecording() {
   listening.value = true
   let transcript: string
   try {
-    transcript = await speech.record()
+    transcript = await duringRecording(speech.record())
   }
   catch (e) {
     const code = e instanceof SpeechError ? e.code : 'transcription_failed'
@@ -426,6 +428,13 @@ onBeforeUnmount(() => {
             </div>
             <UiProgress :model-value="downloadPercent" class="h-2" />
           </template>
+          <template v-else-if="asrModelState === 'unavailable'">
+            <p role="alert" class="text-base">{{ t('voice.model.unavailable') }}</p>
+            <div class="flex items-center gap-2">
+              <UiButton class="h-10" @click="startRecording">{{ t('common.try_again') }}</UiButton>
+              <UiButton variant="ghost" class="h-10" @click="modelOffer = false">{{ t('voice.model.later') }}</UiButton>
+            </div>
+          </template>
           <template v-else>
             <p class="text-base">{{ t('voice.model.offer', { mb: downloadMb }) }}</p>
             <p v-if="asrDownloadFailed" role="alert" class="text-base text-destructive">{{ t('voice.model.failed') }}</p>
@@ -443,6 +452,10 @@ onBeforeUnmount(() => {
             </p>
           </template>
         </div>
+
+        <p v-if="asrModelState === 'ready' && !asrModelSaved" class="text-xs text-muted-foreground">
+          {{ t('voice.model.not_saved') }}
+        </p>
 
         <div v-if="errorText" role="alert" class="flex flex-col items-start gap-2 text-base text-destructive">
           <span class="flex-1">{{ errorText }}</span>

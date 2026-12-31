@@ -13,8 +13,10 @@ export interface SpeechHints { primary: string; secondary: string }
 export type ToRecognizer =
   /** Is the model on the device, and how much would downloading it take? */
   | { type: 'status' }
-  /** Load the model into memory, downloading it if needed. */
+  /** Load the model from the device into memory. Never downloads: answers 'status' if files are missing. */
   | { type: 'load' }
+  /** The user agreed: download what is missing, then load. */
+  | { type: 'download' }
   | { type: 'start'; id: number; lang: 'ru' | 'en'; hints: SpeechHints; sampleRate: number }
   /** Mono PCM at `sampleRate` from 'start'. */
   | { type: 'audio'; id: number; pcm: Float32Array }
@@ -22,10 +24,13 @@ export type ToRecognizer =
   | { type: 'cancel'; id: number }
 
 export type FromRecognizer =
+  /** `downloadBytes`: what is still missing, 0 when `cached`. */
   | { type: 'status'; cached: boolean; downloadBytes: number }
   /** 0..1, only while downloading. */
   | { type: 'progress'; fraction: number }
-  | { type: 'loaded' }
-  | { type: 'load_failed' }
+  /** `saved`: false when the browser refused to store the model; it works until the app is closed. */
+  | { type: 'loaded'; saved: boolean }
+  /** 'download': the files didn't arrive. 'engine': recognition couldn't start from the files on the device. */
+  | { type: 'load_failed'; reason: 'download' | 'engine' }
   | { type: 'text'; id: number; text: string }
   | { type: 'failed'; id: number }

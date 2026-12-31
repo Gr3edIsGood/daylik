@@ -11,15 +11,20 @@ import type { FromRecognizer, SpeechHints, ToRecognizer } from './recognizer/pro
  * it stays in memory between recordings.
  */
 
-/** `missing`: needs a download the user hasn't agreed to yet. */
-export type AsrModelState = 'checking' | 'missing' | 'downloading' | 'ready'
+/**
+ * `missing`: needs a download the user hasn't agreed to yet.
+ * `unavailable`: the recognizer didn't start, which says nothing about the model; checkAsrModel() tries again.
+ */
+export type AsrModelState = 'checking' | 'missing' | 'downloading' | 'ready' | 'unavailable'
 
 export const asrModelState = ref<AsrModelState>('checking')
-/** Size of the model download; known once the state leaves 'checking'. */
+/** Size of the model download; known when the state is 'missing'. */
 export const asrDownloadBytes = ref(0)
 /** 0..1 while downloading. */
 export const asrProgress = ref(0)
 export const asrDownloadFailed = ref(false)
+/** False when the browser refused to store the model: it works until the app is closed. */
+export const asrModelSaved = ref(true)
 
 let worker: Worker | null = null
 let recordingSeq = 0
@@ -39,19 +44,23 @@ function createWorker(): Worker {
     switch (message.type) {
       case 'status':
         asrDownloadBytes.value = message.downloadBytes
+        // Also comes in reply to 'load', when the browser evicted the model after we saw it.
         finishCheck(message.cached ? 'ready' : 'missing')
         // A model already on the device starts loading so the first recording doesn't wait.
         if (message.cached) send({ type: 'load' })
         break
       case 'progress':
-        // Also covers a model the browser evicted after we saw it.
-        asrModelState.value = 'downloading'
         asrProgress.value = message.fraction
         break
       case 'loaded':
         asrModelState.value = 'ready'
+        asrModelSaved.value = message.saved
         break
       case 'load_failed':
+        if (message.reason === 'engine') {
+          stopUnavailable()
+          break
+        }
         asrModelState.value = 'missing'
         asrDownloadFailed.value = true
         break
@@ -66,23 +75,21 @@ function createWorker(): Worker {
   })
   // The worker script failed to load or crashed outside a message: start over next time.
   created.addEventListener('error', () => {
-    dropWorker()
-    if (asrModelState.value === 'downloading') {
-      asrModelState.value = 'missing'
-      asrDownloadFailed.value = true
-    }
-    if (asrModelState.value === 'checking') {
-      finishCheck('missing')
-      statusCheck = null
-    }
+    if (worker === created) stopUnavailable()
   })
   return created
 }
 
 function finishCheck(state: AsrModelState) {
-  if (asrModelState.value === 'checking') asrModelState.value = state
+  asrModelState.value = state
   statusDone?.()
   statusDone = null
+  statusCheck = null
+}
+
+function stopUnavailable() {
+  dropWorker()
+  finishCheck('unavailable')
 }
 
 function dropWorker() {
@@ -92,9 +99,9 @@ function dropWorker() {
   pending.clear()
 }
 
-/** Resolves the initial state (is the model on the device?). Safe to call repeatedly. */
+/** Finds out whether the model is on the device; after a failed start, tries again. Safe to call repeatedly. */
 export function checkAsrModel(): Promise<void> {
-  if (asrModelState.value !== 'checking') return Promise.resolve()
+  if (asrModelState.value !== 'checking' && asrModelState.value !== 'unavailable') return Promise.resolve()
   statusCheck ??= new Promise<void>((resolve) => {
     statusDone = resolve
     send({ type: 'status' })
@@ -106,9 +113,10 @@ export function downloadAsrModel() {
   asrDownloadFailed.value = false
   asrProgress.value = 0
   asrModelState.value = 'downloading'
-  // Otherwise the browser may evict the model when the disk fills up.
-  navigator.storage?.persist?.()
-  send({ type: 'load' })
+  // Otherwise the browser may evict the model when the disk fills up. It may
+  // refuse: the model is stored all the same, and is offered again if evicted.
+  navigator.storage?.persist?.().catch(err => console.warn('[speech] persistent storage:', err))
+  send({ type: 'download' })
 }
 
 export function cancelAsrDownload() {
