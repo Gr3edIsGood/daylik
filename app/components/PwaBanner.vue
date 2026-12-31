@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import {usePwa} from "~/composables/usePwa";
 
-const { isOnline, needRefresh, update, dismissUpdate } = usePwa()
+const { isOnline, needRefresh, updateBlocked, updating, updateFailed, update, dismissUpdate } = usePwa()
 const { t } = useI18n()
 
 const visible = computed(() => !isOnline.value || needRefresh.value)
+const updateText = computed(() => {
+  if (updateBlocked.value) return t('pwa.update_blocked')
+  if (updateFailed.value) return t('pwa.update_failed')
+  return t('pwa.update_available')
+})
 </script>
 
 <template>
@@ -59,12 +64,12 @@ const visible = computed(() => !isOnline.value || needRefresh.value)
           v-if="needRefresh"
           class="pointer-events-auto w-full flex items-center justify-between gap-3 px-4 py-2.5 bg-primary/95 text-primary-foreground text-base"
         >
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2" role="status">
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
               <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
               <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
             </svg>
-            <span>{{ t('pwa.update_available') }}</span>
+            <span>{{ updateText }}</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <button
@@ -73,8 +78,9 @@ const visible = computed(() => !isOnline.value || needRefresh.value)
             >{{ t('common.cancel') }}</button>
             <button
               class="text-xs font-semibold bg-white/20 hover:bg-white/30 rounded-lg px-3 py-1.5 transition-colors"
+              :disabled="updating"
               @click="update"
-            >{{ t('pwa.update_now') }}</button>
+            >{{ updating ? t('pwa.updating') : t('pwa.update_now') }}</button>
           </div>
         </div>
       </Transition>

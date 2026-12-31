@@ -190,6 +190,9 @@
   "pwa": {
     "offline": "No internet connection",
     "update_available": "New version available",
+    "updating": "Updating…",
+    "update_blocked": "A recording or model download is in progress. Press “Update” when it's done.",
+    "update_failed": "The update didn't go through. Try again.",
     "update_now": "Update"
   },
   "push": {
@@ -503,6 +506,8 @@
       "later": "Not now",
       "downloading": "Downloading the model… {percent}%",
       "failed": "Couldn't download the model. Check your connection and try again.",
+      "unavailable": "Speech recognition didn't start. Check your connection and try again. This doesn't delete a downloaded model.",
+      "not_saved": "The browser didn't allow storing the model on this device. Voice works, but the model will need downloading again after you close the app.",
       "notice": "The speech recognizer is free software based on TinyASR (© Dmytro Karaush and other authors). It is licensed under the GNU GPL v3 or any later version, without any warranty; you may redistribute it under that license.",
       "license": "License and source code"
     }

@@ -171,9 +171,6 @@ export default defineNuxtConfig({
 
   vite: {
     plugins: [tailwindcss()],
-    optimizeDeps: {
-      include: ['workbox-window'],
-    },
   },
 
   shadcn: {
@@ -181,8 +178,17 @@ export default defineNuxtConfig({
     componentDir: './app/components/ui',
   },
 
+  // A new version is only offered (composables/usePwa.ts). By default Nuxt reloads
+  // the window on the next navigation once it sees a newer build on the server.
+  experimental: {
+    checkOutdatedBuildInterval: false,
+    emitRouteChunkError: 'manual',
+  },
+
   pwa: {
     strategies: 'injectManifest',
+    // plugins/pwa-register.client.ts registers the worker; the module's own plugin would reload on update.
+    client: { registerPlugin: false },
     manifest: {
       id: '/',
       name: 'Daylik',
@@ -206,8 +212,9 @@ export default defineNuxtConfig({
     },
     injectManifest: {
       swSrc: 'public/sw.js',
-      globPatterns: ['**/*.{js,css,html,ico,png,svg,json,woff2}'],
-      injectionPoint: '__WB_MANIFEST',
+      // The module adds the build's JSON files itself; listed twice, they failed the whole precache.
+      globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+      globIgnores: ['og-image*.png'],
     },
     devOptions: { enabled: true, suppressWarnings: true, type: 'module' },
   },
