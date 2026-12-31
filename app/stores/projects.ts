@@ -51,7 +51,7 @@ export const useProjectsStore = defineStore('projects', {
     remove(id: string) {
       if (id.startsWith('inbox')) return
       usePendingDeletions().schedule({
-        kind: 'project', id,
+        kind: 'project', id, label: this.all.find(p => p.id === id)?.name,
         url: '/api/db/projects', method: 'POST', body: { _action: 'delete', id },
         settle: () => {
           this.all = this.all.filter(p => p.id !== id)

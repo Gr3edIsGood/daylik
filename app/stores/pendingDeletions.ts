@@ -15,6 +15,8 @@ export type DeletionKind =
 export interface DeletionRequest {
   kind: DeletionKind
   id: string
+  /** What the toast calls the item: its name, or the start of its text. */
+  label?: string
   /** The project of a task: deleting it covers the task as well. */
   projectId?: string
   url: string
@@ -39,11 +41,15 @@ export interface UndoNotice {
   /** i18n key and its parameters. */
   message: string
   params?: Record<string, string>
+  /** The item the notice is about. */
+  label?: string
 }
 
 export const UNDO_WINDOW_MS = 10_000
 /** Pauses (hover, focus, blurred window) never hold a deletion longer than this. */
 export const UNDO_LIMIT_MS = 60_000
+/** Notes run to pages; a toast shows one line and a screen reader reads all of it. */
+const LABEL_MAX = 120
 
 let nextKey = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -71,7 +77,11 @@ export const usePendingDeletions = defineStore('pendingDeletions', {
     schedule(request: DeletionRequest) {
       if (this.hidden.has(`${request.kind}:${request.id}`)) return
       const now = Date.now()
-      this.entries.push({ ...request, key: ++nextKey, createdAt: now, deadline: now + UNDO_WINDOW_MS, sending: false })
+      this.entries.push({
+        ...request,
+        label: request.label?.trim().slice(0, LABEL_MAX),
+        key: ++nextKey, createdAt: now, deadline: now + UNDO_WINDOW_MS, sending: false,
+      })
       this.arm()
     },
 
@@ -85,11 +95,11 @@ export const usePendingDeletions = defineStore('pendingDeletions', {
     },
 
     undo(entry: PendingDeletion) {
-      if (this.cancel(entry.kind, entry.id)) this.notify('restored', 'undo.restored')
+      if (this.cancel(entry.kind, entry.id)) this.notify('restored', 'undo.restored', { label: entry.label })
     },
 
-    notify(kind: UndoNotice['kind'], message: string, params?: Record<string, string>) {
-      this.notices.push({ key: ++nextKey, kind, message, params })
+    notify(kind: UndoNotice['kind'], message: string, about: Pick<UndoNotice, 'params' | 'label'> = {}) {
+      this.notices.push({ key: ++nextKey, kind, message, ...about })
     },
 
     dismiss(key: number) {
@@ -133,7 +143,7 @@ export const usePendingDeletions = defineStore('pendingDeletions', {
         // The answer may be lost although the server did delete the item (a
         // phone freezes the page in the background): only the list can tell.
         const exists = await entry.exists().catch(() => true)
-        if (exists) this.notify('error', 'undo.delete_failed')
+        if (exists) this.notify('error', 'undo.delete_failed', { label: entry.label })
       }
       finally {
         this.entries = this.entries.filter(e => e.key !== key)

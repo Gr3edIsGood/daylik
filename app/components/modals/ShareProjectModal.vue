@@ -66,10 +66,10 @@ function linkUrl(token: string) {
 
 // ── Revoke ───────────────────────────────────────────────────────────────────
 /** Hides the member; the request goes out after the undo window. */
-function revoke(shareId: string) {
+function revoke({ id: shareId, sharedWithName }: ProjectShare) {
   const { projectId } = props
   pending.schedule({
-    kind: 'share', id: shareId,
+    kind: 'share', id: shareId, label: sharedWithName ?? t('share.unknown_user'),
     url: `/api/share/${shareId}`, method: 'DELETE',
     settle: () => { shares.value = shares.value.filter(s => s.id !== shareId) },
     exists: async () => (await $fetch<ProjectShare[]>(`/api/share/project/${projectId}`)).some(s => s.id === shareId),
@@ -175,7 +175,7 @@ function revoke(shareId: string) {
             </div>
             <button
               class="shrink-0 text-xs text-muted-foreground hover:text-destructive transition-colors px-2 py-1 rounded-lg hover:bg-destructive/10"
-              @click="revoke(s.id)"
+              @click="revoke(s)"
             >{{ t('share.revoke') }}</button>
           </div>
         </div>

@@ -260,10 +260,12 @@ export const useFinanceStore = defineStore('finance', {
       }
     },
 
+    // The caller passes the labels: they depend on the language and currency.
+
     /** Hides the transaction; the request goes out after the undo window. */
-    removeTransaction(id: string) {
+    removeTransaction(id: string, label?: string) {
       usePendingDeletions().schedule({
-        kind: 'transaction', id,
+        kind: 'transaction', id, label,
         url: ENDPOINT, method: 'POST', body: { _entity: 'transaction', _action: 'delete', id },
         settle: () => { this.allTransactions = this.allTransactions.filter(t => t.id !== id) },
         exists: async () => {
@@ -298,9 +300,9 @@ export const useFinanceStore = defineStore('finance', {
     },
 
     /** Hides the category; the request goes out after the undo window. */
-    removeCategory(id: string) {
+    removeCategory(id: string, label?: string) {
       usePendingDeletions().schedule({
-        kind: 'category', id,
+        kind: 'category', id, label,
         url: ENDPOINT, method: 'POST', body: { _entity: 'category', _action: 'delete', id },
         settle: () => { this.allCategories = this.allCategories.filter(c => c.id !== id) },
         exists: async () => {
@@ -335,9 +337,9 @@ export const useFinanceStore = defineStore('finance', {
     },
 
     /** Hides the account; the request goes out after the undo window. */
-    removeAccount(id: string) {
+    removeAccount(id: string, label?: string) {
       usePendingDeletions().schedule({
-        kind: 'account', id,
+        kind: 'account', id, label,
         url: ENDPOINT, method: 'POST', body: { _entity: 'account', _action: 'delete', id },
         settle: () => { this.allAccounts = this.allAccounts.filter(a => a.id !== id) },
         exists: async () => {
