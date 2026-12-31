@@ -17,6 +17,10 @@ import { pathToFileURL } from 'node:url'
 
 const MONTHLY = 'MONTHLY'
 const PRICES = { RUB: 299, USD: 5, EUR: 5 }
+const PRODUCT_ID = '5d6b2f0e-7a3c-4e1b-9c8d-2f4a6b8c0d1e'
+const PAYMENT_DATA = { method: 'CARD', card: { last4: '4242' } }
+/** Amount of a completed charge: the fee and the author's net appear only once paid. */
+const paidAmount = ({ currency, total }) => ({ currency, total, fee: Math.round(total * 10) / 100, net: Math.round(total * 90) / 100, feePayer: 'AUTHOR' })
 
 const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
@@ -43,6 +47,7 @@ export function signLavaWebhook(raw, secrets, t = Math.floor(Date.now() / 1000))
  * @property {Map<string, object>} intents Payment intents by id.
  * @property {Map<string, object>} subscriptions Subscriptions by id.
  * @property {Map<string, object>} renewals Renewals by id.
+ * @property {Map<string, string[]>} attempts Charge attempt ids of each renewal, first to last; the first is the renewal id.
  * @property {object[]} events Every event produced, oldest last.
  * @property {Array<{method: string, path: string, body: object|null}>} calls API calls received.
  * @property {string|null} webhookUrl Where webhooks are delivered.
@@ -54,7 +59,7 @@ export function signLavaWebhook(raw, secrets, t = Math.floor(Date.now() / 1000))
  * @property {(eventType: string, object: object, createdAt?: number) => object} event
  * @property {(intentId: string, options?: {fail?: boolean, deliver?: boolean}) => Promise<object[]>} pay
  * @property {(options?: {email?: string, currency?: string, offerId?: string, deliver?: boolean}) => Promise<object[]>} externalPurchase
- * @property {(subscriptionId: string, options?: {fail?: boolean, deliver?: boolean}) => Promise<object[]>} renew
+ * @property {(subscriptionId: string, options?: {fail?: boolean, attempt?: number, deliver?: boolean}) => Promise<object[]>} renew
  * @property {(subscriptionId: string, options?: {deliver?: boolean, status?: 'ACTIVE'|'CANCELLED'}) => Promise<object[]>} cancel
  * @property {(subscriptionId: string, options?: {deliver?: boolean}) => Promise<object[]>} expire
  * @property {(paymentId: string, options?: {partial?: boolean, deliver?: boolean}) => Promise<object[]>} refund
@@ -82,6 +87,7 @@ export async function startFakeLava({
   const intents = new Map()        // payment intent id → intent
   const subscriptions = new Map()  // subscription id → subscription
   const renewals = new Map()       // renewal id → renewal
+  const attemptIds = new Map()     // renewal id → charge attempt ids, first to last
   const events = []                // every event produced, newest last
   const calls = []                 // API calls received: { method, path, body }
 
@@ -90,6 +96,7 @@ export async function startFakeLava({
     intents,
     subscriptions,
     renewals,
+    attempts: attemptIds,
     events,
     calls,
     webhookUrl,
@@ -153,6 +160,7 @@ export async function startFakeLava({
         return fake.emit([fake.event('payment.failed', intentObject(intent), now)], deliver)
       }
       intent.status = 'COMPLETED'
+      Object.assign(intent, { amount: paidAmount(intent.amount), paymentData: PAYMENT_DATA })
       const subscription = {
         id: randomUUID(),
         firstPaymentIntentId: intent.id,
@@ -177,7 +185,7 @@ export async function startFakeLava({
     },
 
     /** The scheduled renewal charge: success extends the subscription, failure (after all retries) ends it. */
-    async renew(subscriptionId, { fail = false, deliver } = {}) {
+    async renew(subscriptionId, { fail = false, attempt = 1, deliver } = {}) {
       const subscription = mustGetSubscription(subscriptionId)
       if (subscription.status !== 'ACTIVE' || subscription.cancelledAt) throw new Error(`subscription ${subscriptionId} does not renew`)
       const now = Date.now()
@@ -189,13 +197,16 @@ export async function startFakeLava({
         source: subscription.source,
         createdAt: iso(scheduled),
         processedAt: iso(now),
-        amount: subscription.amount,
+        amount: fail ? { ...subscription.amount, feePayer: 'AUTHOR' } : paidAmount(subscription.amount),
         buyer: subscription.buyer,
         product: subscription.product,
-        attempts: { count: fail ? 3 : 1, max: 3 },
+        ...(!fail && { paymentData: PAYMENT_DATA }),
+        attempts: { count: fail ? 3 : attempt, max: 3 },
         ...(fail && { failure: { code: 'ERROR_028', message: 'Insufficient Funds' } }),
       }
       renewals.set(renewal.id, renewal)
+      // The renewal id is its first attempt's; a refund names the paid (last) attempt.
+      attemptIds.set(renewal.id, [renewal.id, ...Array.from({ length: renewal.attempts.count - 1 }, () => randomUUID())])
       if (!fail) {
         subscription.nextChargeAt = iso(addMonth(scheduled))
         return fake.emit([fake.event('subscription.recurring.payment.success', renewal, now)], deliver)
@@ -234,7 +245,11 @@ export async function startFakeLava({
       return fake.emit([fake.event('subscription.expired', { ...subscription }, now)], deliver)
     },
 
-    /** refund.success for a payment intent or renewal id; a full refund also ends the subscription. */
+    /**
+     * refund.success for a payment intent or renewal id. A full refund of the
+     * latest payment also ends the subscription; one of an earlier payment
+     * leaves the later paid period and the renewals in place.
+     */
     async refund(paymentId, { partial = false, deliver } = {}) {
       return revoke(paymentId, partial ? 'PARTIAL' : 'FULL', deliver)
     },
@@ -268,36 +283,41 @@ export async function startFakeLava({
       status: 'IN_PROGRESS',
       source,
       createdAt: iso(Date.now()),
-      amount: { currency, total: PRICES[currency] ?? 5 },
+      amount: { currency, total: PRICES[currency] ?? 5, feePayer: 'AUTHOR' },
       buyer: { email },
-      product: { id: 'fake-product', type: 'SUBSCRIPTION', name: 'Daylik+', offer: { id: offerId, name: 'Month' } },
+      product: { id: PRODUCT_ID, type: 'SUBSCRIPTION', name: 'Daylik+', offer: { id: offerId, name: 'Month' } },
       returnUrls,
     }
     intents.set(intent.id, intent)
     return intent
   }
 
+  /** Refund or chargeback of a payment intent or renewal (by renewal id). */
   async function revoke(paymentId, kind, deliver) {
     const payment = intents.get(paymentId) ?? renewals.get(paymentId)
     if (!payment) throw new Error(`unknown payment ${paymentId}`)
     const subscriptionId = payment.subscriptionId
     const now = Date.now()
+    const later = [...renewals.values()].some(renewal => renewal.subscriptionId === subscriptionId
+      && renewal.status === 'COMPLETED' && renewal.id !== paymentId && renewal.createdAt > (payment.createdAt ?? ''))
+    const ends = kind === 'CHARGEBACK' || (kind === 'FULL' && !later)
     const object = {
       id: randomUUID(),
-      ...(intents.has(paymentId) ? { paymentIntentId: paymentId } : { renewalId: paymentId }),
+      paymentIntentId: intents.has(paymentId) ? paymentId : attemptIds.get(paymentId).at(-1),
       source: payment.source,
       createdAt: iso(now),
-      amount: payment.amount,
+      amount: { currency: payment.amount.currency, total: payment.amount.total },
+      balanceImpact: { currency: payment.amount.currency, debitedAmount: kind === 'CHARGEBACK' ? payment.amount.total : payment.amount.net },
       buyer: payment.buyer,
       product: payment.product,
-      subscriptionCancelled: kind !== 'PARTIAL',
+      subscriptionCancelled: ends,
       ...(kind === 'CHARGEBACK'
         ? { disputeDate: iso(now).slice(0, 10), reason: { description: 'Cardholder dispute' } }
         : { type: kind, initiator: 'CREATOR' }),
     }
     const list = [fake.event(kind === 'CHARGEBACK' ? 'chargeback.initiated' : 'refund.success', object, now)]
     const subscription = subscriptionId && subscriptions.get(subscriptionId)
-    if (kind !== 'PARTIAL' && subscription && subscription.status === 'ACTIVE') {
+    if (ends && subscription && subscription.status === 'ACTIVE') {
       delete subscription.nextChargeAt
       Object.assign(subscription, { status: 'CANCELLED', cancelledAt: iso(now), accessEndsAt: iso(now), terminatedAt: iso(now) })
       list.push(fake.event('subscription.expired', { ...subscription }, now))
@@ -323,7 +343,8 @@ export async function startFakeLava({
     return JSON.parse(text)
   }
 
-  async function handleApi(req, res, path, body) {
+  async function handleApi(req, res, url, body) {
+    const path = url.pathname
     if (req.headers['x-api-key'] !== apiKey) return apiError(res, 401, 'Unauthorized')
 
     if (req.method === 'POST' && path === '/api/v3/invoice') {
@@ -353,6 +374,23 @@ export async function startFakeLava({
     if (payment && req.method === 'GET') {
       const intent = intents.get(decodeURIComponent(payment[1]))
       return intent ? send(res, 200, intentObject(intent)) : apiError(res, 404, 'Payment intent not found')
+    }
+
+    if (req.method === 'GET' && path === '/api/v1/renewals') {
+      const query = url.searchParams
+      const statuses = query.getAll('status')
+      const list = [...renewals.values()]
+        .filter(r => (!query.get('subscriptionId') || r.subscriptionId === query.get('subscriptionId')) && (!statuses.length || statuses.includes(r.status)))
+        .reverse()
+      const after = query.get('startingAfter')
+      const from = after ? list.findIndex(r => r.id === after) + 1 : 0
+      const limit = Number(query.get('limit') ?? 20)
+      const page = list.slice(from, from + limit).map(r => query.get('expand') === 'attempts'
+        ? { ...r, attempts: { ...r.attempts, data: attemptIds.get(r.id).map((id, i, all) => ({
+          id, number: i + 1, status: i < all.length - 1 || r.status === 'FAILED' ? 'FAILED' : 'COMPLETED', createdAt: r.createdAt,
+        })) } }
+        : r)
+      return send(res, 200, { data: page, hasMore: from + limit < list.length })
     }
 
     const match = path.match(/^\/api\/v2\/subscriptions\/([^/]+)$/)
@@ -449,7 +487,7 @@ ${button('/_fake/purchase', 'Purchase outside Daylik', '<input name="email" plac
       if (req.method !== 'GET') calls.push({ method: req.method, path, body })
       else if (path.startsWith('/api/')) calls.push({ method: req.method, path, body: null })
 
-      if (path.startsWith('/api/')) return await handleApi(req, res, path, body)
+      if (path.startsWith('/api/')) return await handleApi(req, res, url, body)
       if (path.startsWith('/_fake/')) return await handleControl(req, res, path, body)
 
       const pay = path.match(/^\/pay\/([^/]+)$/)

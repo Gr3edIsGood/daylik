@@ -15,6 +15,9 @@ import type { FakeLava } from '../scripts/fake-lava.mjs'
 import { signLavaWebhook, startFakeLava } from '../scripts/fake-lava.mjs'
 import type * as Billing from '../server/utils/billing'
 import type * as Entitlements from '../server/utils/entitlements'
+// requestBody examples of the webhook v3 route in lava.top's OpenAPI 1.24.0
+// (https://gate.lava.top/docs/documentation.yaml), converted to JSON as is.
+import lavaExamples from './fixtures/lava-webhook-v3-examples.json'
 
 // The billing API runs on a real h3 server and talks over HTTP to the fake
 // lava.top, which signs and delivers webhooks back to it. server/db opens
@@ -540,13 +543,195 @@ describe('webhook events', () => {
     expect(ent.getAccess(full.user).allowed).toBe(false)
   })
 
-  it('revokes access on a refund of a renewal', async () => {
-    const { user, subscriptionId } = await paidUser()
-    await fake.renew(subscriptionId)
-    const renewalId = [...fake.renewals.values()].findLast(r => r.subscriptionId === subscriptionId).id
-    await fake.refund(renewalId)
-    expect(subscription(subscriptionId)!.status).toBe('revoked')
-    expect(ent.getAccess(user).allowed).toBe(false)
+  describe('full refund of January with March paid', () => {
+    const january = Date.parse('2027-01-01T00:00:00Z')
+    const march = Date.parse('2027-03-01T00:00:00Z')
+    const april = Date.parse('2027-04-01T00:00:00Z')
+    const grace = PLUS_LIMITS.renewalGraceMs
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2027-03-15T12:00:00Z'))
+    })
+    afterEach(() => vi.useRealTimers())
+
+    /**
+     * January's first payment, March's renewal and full refunds of either,
+     * built but not delivered. `linked`: the refunds name the subscription.
+     */
+    async function setup(januaryRefundedAt = Date.parse('2027-03-10T00:00:00Z'), linked = false) {
+      const { user, intentId, subscriptionId } = await paidUser(false)
+      const renewalId = randomUUID()
+      const link = linked ? { subscriptionId } : {}
+      const paidJanuary = () => fake.event('payment.success', {
+        id: intentId, subscriptionId, processedAt: new Date(january).toISOString(),
+      }, january)
+      const events = {
+        january: paidJanuary(),
+        march: fake.event('subscription.recurring.payment.success', {
+          id: renewalId, subscriptionId, createdAt: new Date(march).toISOString(),
+        }, march),
+        refundJanuary: fake.event('refund.success', { id: randomUUID(), paymentIntentId: intentId, type: 'FULL', ...link }, januaryRefundedAt),
+        refundMarch: fake.event('refund.success', {
+          id: randomUUID(), paymentIntentId: renewalId, type: 'FULL', ...link,
+        }, Date.parse('2027-03-12T00:00:00Z')),
+      }
+      const run = async (order: ReadonlyArray<keyof typeof events>) =>
+        expect((await deliver(order.map(name => events[name]))).map(result => result.status)).toEqual(order.map(() => 200))
+      return { user, intentId, subscriptionId, renewalId, events, run, paidJanuary }
+    }
+
+    async function expectMarchKept(user: string, intentId: string, subscriptionId: string) {
+      expect(paymentByProvider(intentId)!.status).toBe('refunded')
+      expect(subscription(subscriptionId)!.status).toBe('active')
+      expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true, periodEndsAt: april, accessEndsAt: april + grace })
+      expect(ent.getAccess(user, april + grace - 1).allowed).toBe(true)
+      expect(ent.getAccess(user, april + grace + 1).allowed).toBe(false)
+      await expect(ent.runPlusAssistantTurn(user, async () => 'answer')).resolves.toBe('answer')
+    }
+
+    const orders = [
+      ['january', 'march', 'refundJanuary'],
+      ['january', 'refundJanuary', 'march'],
+      ['march', 'january', 'refundJanuary'],
+      ['march', 'refundJanuary', 'january'],
+      ['refundJanuary', 'january', 'march'],
+      ['refundJanuary', 'march', 'january'],
+    ] as const
+
+    const linking = [['without', false], ['with', true]] as const
+
+    it.each(linking.flatMap(([label, linked]) => orders.map(order => [order.join(' → '), label, order, linked] as const)))(
+      'keeps March: %s, refund %s the subscription id',
+      async (_, __, order, linked) => {
+        const { user, intentId, subscriptionId, events, run, paidJanuary } = await setup(undefined, linked)
+        await run(order)
+        await expectMarchKept(user, intentId, subscriptionId)
+
+        // A repeated refund, its redelivery and a late January success change nothing.
+        const again = fake.event('refund.success', { ...events.refundJanuary.data.object, id: randomUUID() }, Date.parse('2027-03-11T00:00:00Z'))
+        expect((await deliver([events.refundJanuary, again, paidJanuary()])).map(result => result.status)).toEqual([200, 200, 200])
+        await expectMarchKept(user, intentId, subscriptionId)
+      },
+    )
+
+    it.each([
+      ['january', 'refundJanuary', 'march'],
+      ['refundJanuary', 'january', 'march'],
+    ] as const)('keeps March when January was refunded before March was paid: %s → %s → %s', async (...order) => {
+      const { user, intentId, subscriptionId, run } = await setup(Date.parse('2027-02-10T00:00:00Z'))
+      await run(order)
+      await expectMarchKept(user, intentId, subscriptionId)
+    })
+
+    const bothRefunded = [
+      ['january', 'march', 'refundJanuary', 'refundMarch'],
+      ['january', 'march', 'refundMarch', 'refundJanuary'],
+      ['refundJanuary', 'refundMarch', 'january', 'march'],
+      ['refundMarch', 'january', 'refundJanuary', 'march'],
+      ['march', 'refundMarch', 'refundJanuary', 'january'],
+    ] as const
+
+    it.each(linking.flatMap(([label, linked]) => bothRefunded.map(order => [order.join(' → '), label, order, linked] as const)))(
+      'ends access once both are refunded: %s, refunds %s the subscription id',
+      async (_, __, order, linked) => {
+        const { user, intentId, subscriptionId, renewalId, run } = await setup(undefined, linked)
+        await run(order)
+
+        expect(paymentByProvider(intentId)!.status).toBe('refunded')
+        expect(paymentByProvider(renewalId)!.status).toBe('refunded')
+        expect(subscription(subscriptionId)!.status).toBe('revoked')
+        expect(ent.getAccess(user)).toMatchObject({ state: 'expired', allowed: false })
+      },
+    )
+
+    it('keeps March when February\'s refund arrives before March\'s payment', async () => {
+      const { user, subscriptionId, events, run } = await setup()
+      const february = Date.parse('2027-02-01T00:00:00Z')
+      const februaryId = randomUUID()
+      const paidFebruary = fake.event('subscription.recurring.payment.success', {
+        id: februaryId, subscriptionId, createdAt: new Date(february).toISOString(),
+      }, february)
+      const refundFebruary = fake.event('refund.success', { id: randomUUID(), paymentIntentId: februaryId, type: 'FULL' }, Date.parse('2027-03-10T00:00:00Z'))
+      await run(['january'])
+      expect((await deliver([paidFebruary, refundFebruary, events.march])).map(result => result.status)).toEqual([200, 200, 200])
+
+      expect(paymentByProvider(februaryId)!.status).toBe('refunded')
+      expect(subscription(subscriptionId)!.status).toBe('active')
+      expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true, periodEndsAt: april, accessEndsAt: april + grace })
+    })
+
+    it('still revokes the subscription on a chargeback of January', async () => {
+      const { user, intentId, subscriptionId, run } = await setup()
+      await run(['january', 'march'])
+      await fake.deliver(fake.event('chargeback.initiated', { id: randomUUID(), paymentIntentId: intentId }, Date.parse('2027-03-10T00:00:00Z')))
+
+      expect(paymentByProvider(intentId)!.status).toBe('chargeback')
+      expect(subscription(subscriptionId)!.status).toBe('revoked')
+      expect(ent.getAccess(user).allowed).toBe(false)
+    })
+
+    it('keeps a renewal found by reconciliation after a refund', async () => {
+      vi.setSystemTime(january)
+      const { user, intentId, subscriptionId } = await paidUser()
+      vi.setSystemTime(Date.parse('2027-02-01T00:00:00Z'))
+      await fake.renew(subscriptionId)
+      vi.setSystemTime(Date.parse('2027-02-10T00:00:00Z'))
+      await fake.refund(intentId)
+      vi.setSystemTime(march)
+      await fake.renew(subscriptionId)
+      // April's renewal is charged, but its webhook never arrives.
+      vi.setSystemTime(april)
+      await fake.renew(subscriptionId, { deliver: false })
+      vi.setSystemTime(Date.parse('2027-04-05T00:00:00Z'))
+      expect(ent.getAccess(user).allowed).toBe(false)
+
+      expect((await billing.reconcileSubscriptions()).failed).toBe(0)
+      const may = Date.parse('2027-05-01T00:00:00Z')
+      expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true, periodEndsAt: may, accessEndsAt: may + grace })
+    })
+
+    it('renews and cancels as before after the refund', async () => {
+      vi.setSystemTime(january)
+      const { user, intentId, subscriptionId } = await paidUser()
+      vi.setSystemTime(Date.parse('2027-02-01T00:00:00Z'))
+      await fake.renew(subscriptionId)
+      vi.setSystemTime(Date.parse('2027-02-10T00:00:00Z'))
+      await fake.refund(intentId)
+
+      expect(paymentByProvider(intentId)!.status).toBe('refunded')
+      expect(fake.subscriptions.get(subscriptionId).status).toBe('ACTIVE')
+      expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true, periodEndsAt: march })
+
+      vi.setSystemTime(march)
+      await fake.renew(subscriptionId)
+      expect(ent.getAccess(user)).toMatchObject({ state: 'active', allowed: true, periodEndsAt: april })
+
+      const cancelled = await api('/api/billing/cancel', user)
+      expect(cancelled).toMatchObject({ status: 200, json: { accessEndsAt: new Date(april).toISOString() } })
+      expect(ent.getAccess(user)).toMatchObject({ state: 'cancelled', allowed: true, accessEndsAt: april })
+    })
+  })
+
+  it('ends access on a refund of the latest renewal that ends the subscription at the provider', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2027-01-01T00:00:00Z'))
+      const { user, subscriptionId } = await paidUser()
+      // Renewed when January's period ends, so only the renewal pays for the time after it.
+      vi.setSystemTime(new Date('2027-02-01T00:00:00Z'))
+      await fake.renew(subscriptionId)
+      vi.setSystemTime(new Date('2027-02-10T00:00:00Z'))
+      const renewalId = [...fake.renewals.values()].findLast(r => r.subscriptionId === subscriptionId).id
+      // The fake ends the subscription on a full refund of its latest payment (subscription.expired).
+      await fake.refund(renewalId)
+      expect(paymentByProvider(renewalId)!.status).toBe('refunded')
+      expect(subscription(subscriptionId)!.status).toBe('expired')
+      expect(ent.getAccess(user).allowed).toBe(false)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('revokes access on a chargeback', async () => {
@@ -653,6 +838,88 @@ describe('webhook events', () => {
     const donation = fake.event('donation.success', { id: randomUUID() })
     expect((await fake.deliver(donation)).status).toBe(200)
     expect(raw.prepare(`SELECT processed_at FROM billing_events WHERE event_id = ?`).get(donation.eventId)).toMatchObject({ processed_at: expect.any(Number) })
+  })
+})
+
+describe('webhook v3 contract: the examples of lava.top\'s schema', () => {
+  type Example = { version: number; eventId: string; eventType: string; createdAt: string; data: { object: Row & { id: string } } }
+  const example = lavaExamples as Record<keyof typeof lavaExamples, Example>
+  const ONE_TIME = example.payment_success.data.object.id
+  const SUBSCRIPTION = example.subscription_cancelled.data.object.id
+  const RENEWAL = example.subscription_recurring_payment_success.data.object
+
+  it('accepts each example with 200 and records what it says', async () => {
+    // The examples name other products: no offer filter here.
+    delete process.env.LAVA_OFFER_ID
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-28T00:00:00Z'))
+      const send = async (name: keyof typeof lavaExamples, event: Example = example[name]) => {
+        const result = await fake.deliver(event)
+        expect(result.status, name).toBe(200)
+        expect(JSON.parse(result.body), name).toEqual({ ok: true, duplicate: false })
+      }
+
+      // A one-time payment (the schema has no subscription signup example), its refund and chargeback.
+      await send('payment_success')
+      expect(paymentByProvider(ONE_TIME)).toMatchObject({
+        kind: 'external', status: 'succeeded', currency: 'RUB', amount_minor: 180000, buyer_email: 'test@lava.top', user_id: null, provider_subscription_id: null,
+      })
+      await send('payment_failed')
+      expect(paymentByProvider(example.payment_failed.data.object.id)).toMatchObject({ status: 'failed', amount_minor: 199000 })
+      await send('refund_success')
+      expect(paymentByProvider(ONE_TIME)!.status).toBe('refunded')
+      await send('chargeback_initiated')
+      expect(paymentByProvider(ONE_TIME)!.status).toBe('chargeback')
+
+      // One subscription, in the order of the examples' createdAt.
+      await send('subscription_cancelled')
+      expect(subscription(SUBSCRIPTION)).toMatchObject({
+        status: 'cancelled', user_id: null, currency: 'RUB',
+        cancelled_at: Date.parse('2026-12-10T14:22:31Z'), period_ends_at: Date.parse('2026-12-27T09:00:00Z'),
+      })
+      await send('subscription_expired')
+      expect(subscription(SUBSCRIPTION)).toMatchObject({ status: 'expired', ended_at: Date.parse('2026-12-27T09:05:10Z') })
+      await send('subscription_recurring_payment_success')
+      const paidUntil = billing.addBillingMonth(Date.parse(RENEWAL.createdAt as string))
+      expect(paymentByProvider(RENEWAL.id)).toMatchObject({
+        kind: 'recurring', status: 'succeeded', provider_subscription_id: SUBSCRIPTION, currency: 'RUB', amount_minor: 99000, period_ends_at: paidUntil,
+      })
+      // The newest event decides: a renewal paid after the expiry.
+      expect(subscription(SUBSCRIPTION)).toMatchObject({ status: 'active', period_ends_at: paidUntil })
+
+      // The renewal was paid on its second attempt (attempts.count = 2), so its
+      // refund names that attempt; reconciliation links the two through
+      // GET /api/v1/renewals?expand=attempts.
+      const secondAttempt = randomUUID()
+      fake.subscriptions.set(SUBSCRIPTION, { ...example.subscription_expired.data.object })
+      fake.renewals.set(RENEWAL.id, { ...RENEWAL })
+      fake.attempts.set(RENEWAL.id, [RENEWAL.id, secondAttempt])
+      const refund = example.refund_success
+      await send('refund_success', { ...refund, eventId: randomUUID(), data: { object: { ...refund.data.object, id: randomUUID(), paymentIntentId: secondAttempt } } })
+      expect((await billing.reconcileSubscriptions()).failed).toBe(0)
+      expect(paymentByProvider(RENEWAL.id)!.status).toBe('refunded')
+      expect(paymentByProvider(secondAttempt)).toBeUndefined()
+      expect(subscription(SUBSCRIPTION)!.status).toBe('revoked')
+
+      await send('subscription_recurring_payment_failed')
+      expect(paymentByProvider(example.subscription_recurring_payment_failed.data.object.id)).toMatchObject({
+        kind: 'recurring', status: 'failed', provider_subscription_id: SUBSCRIPTION,
+      })
+      expect(subscription(SUBSCRIPTION)!.status).toBe('revoked')
+
+      // Donations are stored without being applied: no payment row, no access.
+      await send('donation_success')
+      await send('donation_failure')
+      for (const don of [example.donation_success, example.donation_failure]) {
+        expect(paymentByProvider(don.data.object.id), don.eventType).toBeUndefined()
+        expect(raw.prepare(`SELECT processed_at FROM billing_events WHERE event_id = ?`).get(don.eventId))
+          .toMatchObject({ processed_at: expect.any(Number) })
+      }
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })
 
