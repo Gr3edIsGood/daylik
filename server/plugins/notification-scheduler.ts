@@ -95,6 +95,28 @@ async function sendTaskReminder(
   return false
 }
 
+// ── Task reminder de-duplication ──────────────────────────────────────────────
+// A reminder matches during a two-minute window, so consecutive ticks both see
+// it. Remember reminders sent (or in flight) per subscription, keyed by the
+// task's due date as well, and forget them once that date falls below the query window.
+// Process memory only: a restart between two ticks can still repeat one reminder.
+
+const sentReminders = new Map<string, string>()  // key → task dueDate
+
+async function sendTaskReminder(
+  sub: { endpoint: string; p256dh: string; auth: string },
+  task: { id: string; dueDate: string | null; dueTime: string | null },
+  minsBefore: number,
+  payload: object,
+) {
+  const key = JSON.stringify([task.id, task.dueDate, task.dueTime, minsBefore, sub.endpoint])
+  if (sentReminders.has(key)) return true
+  sentReminders.set(key, task.dueDate!)
+  if (await sendPush(sub, payload)) return true
+  sentReminders.delete(key)
+  return false
+}
+
 // ── Tick ──────────────────────────────────────────────────────────────────────
 
 async function tick() {
