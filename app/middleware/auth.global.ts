@@ -1,9 +1,10 @@
 import { pathAfterAuth } from '~/lib/signup'
+import { LEGAL_ROUTES } from '#shared/legal'
 
 // Signed-in users skip the marketing landing and sign-in page.
 const PUBLIC_ROUTES = ['/welcome', '/auth']
 // License notices and legal documents are open regardless of session.
-const OPEN_ROUTES = ['/licenses', '/terms', '/privacy', '/refunds']
+const OPEN_ROUTES = ['/licenses', ...LEGAL_ROUTES]
 
 export default defineNuxtRouteMiddleware(async (to) => {
   if (OPEN_ROUTES.includes(to.path)) return

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { LEGAL_PUBLISHED } from '#shared/legal'
 import { PLUS_API, PLUS_LIMITS, type PlusPublicResponse } from '#shared/plus'
 
 definePageMeta({ layout: false })   // marketing page: none of the app chrome
@@ -176,9 +177,11 @@ const plusItems = computed(() => [
         <span class="font-semibold text-foreground">daylik</span>
         <span>{{ t('landing.footer_tagline') }}</span>
         <NuxtLink to="/licenses" class="transition-colors hover:text-foreground min-[900px]:ml-auto">{{ t('landing.footer_licenses') }}</NuxtLink>
-        <NuxtLink to="/terms" class="transition-colors hover:text-foreground">{{ t('legal.terms.title') }}</NuxtLink>
-        <NuxtLink to="/privacy" class="transition-colors hover:text-foreground">{{ t('legal.privacy.title') }}</NuxtLink>
-        <NuxtLink to="/refunds" class="transition-colors hover:text-foreground">{{ t('legal.refunds.title') }}</NuxtLink>
+        <template v-if="LEGAL_PUBLISHED">
+          <NuxtLink to="/terms" class="transition-colors hover:text-foreground">{{ t('legal.terms.title') }}</NuxtLink>
+          <NuxtLink to="/privacy" class="transition-colors hover:text-foreground">{{ t('legal.privacy.title') }}</NuxtLink>
+          <NuxtLink to="/refunds" class="transition-colors hover:text-foreground">{{ t('legal.refunds.title') }}</NuxtLink>
+        </template>
         <NuxtLink to="/auth" class="text-foreground underline underline-offset-4">{{ t('landing.cta_open') }}</NuxtLink>
       </div>
     </footer>
