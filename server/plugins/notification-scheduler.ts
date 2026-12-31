@@ -15,6 +15,7 @@
 import { db } from '../db/index'
 import { routines, tasks, pushSubscriptions } from '../db/schema'
 import { eq, and, isNotNull, inArray } from 'drizzle-orm'
+import { sendNotification, setVapidDetails } from 'web-push'
 
 function pad2(n: number) { return String(n).padStart(2, '0') }
 
@@ -76,11 +77,10 @@ function ctxForTz(tz: string | null, cache: Map<string, TzCtx>): TzCtx {
 
 async function sendPush(sub: { endpoint: string; p256dh: string; auth: string }, payload: object) {
   try {
-    const { default: webpush } = await import('web-push')
     const vapidPublic  = process.env.VAPID_PUBLIC_KEY!
     const vapidPrivate = process.env.VAPID_PRIVATE_KEY!
-    webpush.setVapidDetails('mailto:noreply@daylik.app', vapidPublic, vapidPrivate)
-    await webpush.sendNotification(
+    setVapidDetails('mailto:noreply@daylik.app', vapidPublic, vapidPrivate)
+    await sendNotification(
       { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
       JSON.stringify(payload),
     )

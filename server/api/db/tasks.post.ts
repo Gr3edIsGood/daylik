@@ -1,6 +1,7 @@
 import { db }            from '../../db/index'
 import { tasks, projects, users, pushSubscriptions } from '../../db/schema'
 import { eq, and }       from 'drizzle-orm'
+import { sendNotification, setVapidDetails } from 'web-push'
 import { getProjectPermission, getProjectUserIds } from '../../utils/permissions'
 
 // ── Push helper (inline — same pattern as notification-scheduler) ─────────────
@@ -9,13 +10,12 @@ async function sendSharePush(
   adderName: string, taskTitle: string, projectName: string,
 ) {
   try {
-    const { default: webpush } = await import('web-push')
-    webpush.setVapidDetails(
+    setVapidDetails(
       'mailto:noreply@daylik.app',
       process.env.VAPID_PUBLIC_KEY!,
       process.env.VAPID_PRIVATE_KEY!,
     )
-    await webpush.sendNotification(
+    await sendNotification(
       { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
       JSON.stringify({
         title: projectName,
