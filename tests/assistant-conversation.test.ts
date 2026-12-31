@@ -2,7 +2,7 @@ import { createRequire } from 'node:module'
 import Database from 'better-sqlite3'
 import type * as Vue from 'vue'
 import type { DraftAction, TurnResponse } from '../shared/assistant'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * Minimal reactive primitives covering exactly what the composable uses.
@@ -918,6 +918,9 @@ describe('assistant with Nuxt session already loaded', () => {
  *   E* / V*       edit a field on the card / put it back to its first value
  *   F*            change a field of the task elsewhere (never one the user edits in that chain)
  * Fields: t = title, d = date with time, p = project (existing, or created by the same apply).
+ * One test per project kind, first apply (LC, LCR, or FB with FBR) and first field step (E or F, and
+ * its field), plus one per kind for chains touching no field; the tests share one SQLite and drop
+ * each chain's rows after it.
  */
 describe('lost replies in every short chain', () => {
   type Field = 't' | 'd' | 'p'
@@ -954,40 +957,96 @@ describe('lost replies in every short chain', () => {
     return out
   }
 
-  it('ends every chain with one task holding the card\'s fields and the changes made elsewhere', async () => {
+  const ALL = chains()
+  /** The test a chain belongs to: its first apply and first field step; '-' when it touches no field. */
+  const testOf = (chain: string[]) => {
+    const step = chain.find(s => /^[EF][tdp]$/.test(s))
+    return step ? `${chain[0] === 'FBR' ? 'FB' : chain[0]} ${step}` : '-'
+  }
+  const FIELD_NAMES: Record<Field, string> = { t: 'the title', d: 'the date with time', p: 'the project' }
+  const STARTS = { LC: 'a lost create reply', LCR: 'a lost create reply and a reload', FB: 'a request failed before writing' }
+  /** Per test, a chain that must reach its last step; for E after LC or LCR, the one the sixth review found. */
+  const TESTS = [
+    ...Object.entries(STARTS).flatMap(([start, what]) => FIELDS.flatMap((f, i) => {
+      const other = FIELDS[(i + 1) % FIELDS.length]
+      return [
+        {
+          key: `${start} E${f}`,
+          name: `chains that start with ${what} and first edit ${FIELD_NAMES[f]} on the card`,
+          whole: start === 'FB' ? `FB E${f} LCR V${f}` : `${start} E${f} LUR V${f}`,
+        },
+        {
+          key: `${start} F${f}`,
+          name: `chains that start with ${what} and first change ${FIELD_NAMES[f]} elsewhere`,
+          whole: start === 'FB' ? `FB LC F${f} E${other}` : `${start} F${f} E${other} LUR`,
+        },
+      ]
+    })),
+    { key: '-', name: 'chains that touch no field', whole: 'FB LCR' },
+  ]
+  // Prepared once for every test: importing the handler and the composable is the slow part.
+  let shared: Promise<{ endpoint: Awaited<ReturnType<typeof taskEndpoint>>; mod: Awaited<ReturnType<typeof fresh>> }> | undefined
+  const setup = () => shared ??= (async () => {
     vi.resetModules()
     watchers = []
     const endpoint = await taskEndpoint()
-    try {
-      const { useAssistant, __assistantTest } = await fresh()
-      counters.projectList.push(...['p-office', 'p-home', 'p-away'].map(id => ({ id })))
-      let projects = 0
-      counters.addProject = async ({ name }) => {
-        const id = `made-${++projects}`
-        endpoint.sql.prepare(`INSERT INTO projects (id,user_id,name,created_at,updated_at) VALUES (?,'u1',?,'','')`).run(id, name)
-        counters.projectList.push({ id })
-        return { id }
-      }
-      let mode = 'ok'
-      let fired = false
-      counters.addTask.mockImplementation(async (body) => {
-        if (mode === 'FB' && !fired) { fired = true; throw new Error('offline') }
-        const task = await endpoint.post(body)
-        if (mode === 'LC' && !fired) { fired = true; throw new Error('create reply lost') }
-        return task
-      })
-      counters.updateTask.mockImplementation(async (id, data) => {
-        if (mode === 'FB' && !fired) { fired = true; throw new Error('offline') }
-        await endpoint.post({ _action: 'update', id, ...data })
-        if (mode === 'LU' && !fired) { fired = true; throw new Error('update reply lost') }
-      })
-      const rowsOf = (tag: string) => endpoint.sql.prepare(
-        'SELECT id, title, due_date AS dueDate, due_time AS dueTime, project_id AS projectId FROM tasks WHERE description = ?').all(tag) as
-        Array<Required<Values> & { id: string }>
+    return { endpoint, mod: await fresh() }
+  })()
+  afterAll(async () => { (await shared)?.endpoint.close() })
+  let projects = 0
 
-      /** Runs one chain; returns a failure, 'skip' when an injected failure never got its request, or null. */
-      async function run(chain: string[], made: boolean): Promise<string | null> {
-        const tag = `${made ? 'project created by the apply' : 'existing project'}: ${chain.join(' ')}`
+  for (const made of [false, true]) {
+    for (const { key, name, whole } of TESTS) {
+      const kind = made ? 'a project created by the apply' : 'an existing project'
+      it(`with ${kind}, ${name} end with one task holding the card's fields and the changes made elsewhere`, async () => {
+        const { failures, ran } = await runChains(made, key)
+        expect(failures).toEqual([])
+        expect(ran).toContain(whole)
+      }, 20_000) // at most 185 chains: about 0.3 s on an idle machine, 4 s at the slowest seen under load
+    }
+  }
+
+  /** Runs every chain of one test; returns the failures and the chains that reached their last step. */
+  async function runChains(made: boolean, key: string) {
+    const { endpoint, mod: { useAssistant, __assistantTest } } = await setup()
+    const sql = {
+      rows: endpoint.sql.prepare(
+        'SELECT id, title, due_date AS dueDate, due_time AS dueTime, project_id AS projectId FROM tasks WHERE description = ?'),
+      addProject: endpoint.sql.prepare(`INSERT INTO projects (id,user_id,name,created_at,updated_at) VALUES (?,'u1',?,'','')`),
+      projectsNamed: endpoint.sql.prepare('SELECT id FROM projects WHERE name = ?').pluck(),
+      dropTasks: endpoint.sql.prepare('DELETE FROM tasks WHERE description = ?'),
+      dropProjects: endpoint.sql.prepare('DELETE FROM projects WHERE name = ?'),
+    }
+    counters.projectList.push(...['p-office', 'p-home', 'p-away'].map(id => ({ id })))
+    counters.addProject = async ({ name }) => {
+      const id = `made-${++projects}`
+      sql.addProject.run(id, name)
+      counters.projectList.push({ id })
+      return { id }
+    }
+    let mode = 'ok'
+    let fired = false
+    counters.addTask.mockImplementation(async (body) => {
+      if (mode === 'FB' && !fired) { fired = true; throw new Error('offline') }
+      const task = await endpoint.post(body)
+      if (mode === 'LC' && !fired) { fired = true; throw new Error('create reply lost') }
+      return task
+    })
+    counters.updateTask.mockImplementation(async (id, data) => {
+      if (mode === 'FB' && !fired) { fired = true; throw new Error('offline') }
+      await endpoint.post({ _action: 'update', id, ...data })
+      if (mode === 'LU' && !fired) { fired = true; throw new Error('update reply lost') }
+    })
+    const rowsOf = (tag: string) => sql.rows.all(tag) as Array<Required<Values> & { id: string }>
+
+    /**
+     * Runs one chain; returns a failure or null, and whether it reached its last step. A failure
+     * injected into an apply that sent no request ends the chain there: that apply is its last.
+     */
+    async function run(chain: string[]): Promise<{ failure: string | null; whole: boolean }> {
+      const tag = `${made ? 'project created by the apply' : 'existing project'}: ${chain.join(' ')}`
+      const fail = (failure: string) => ({ failure: `${tag}: ${failure}`, whole: false })
+      try {
         store.clear()
         __assistantTest({ reset: true })
         let chat = useAssistant()
@@ -1003,6 +1062,23 @@ describe('lost replies in every short chain', () => {
         const noteEdits = () => {
           for (const f of FIELDS) if (JSON.stringify(card[f]) !== JSON.stringify(first[f])) touched.add(f)
         }
+        /** The rows after an apply that reported success. */
+        const check = (): string | null => {
+          if (chat.draft.value.some(a => a.id === 'tb')) return `${tag}: «Saved!» with the card still in the draft`
+          const rows = rowsOf(tag)
+          if (rows.length !== 1) return `${tag}: ${rows.length} task rows`
+          if (made) {
+            const count = sql.projectsNamed.all(tag).length
+            if (count !== 1) return `${tag}: ${count} projects`
+          }
+          const want = Object.assign({}, ...FIELDS.map(f => (touched.has(f) ? card[f] : elsewhere[f] ?? first[f]))) as Values
+          const got = rows[0]!
+          const keys = ['title', 'dueDate', 'dueTime', 'projectId'] as const
+          if (keys.some(k => got[k] !== want[k])) {
+            return `${tag}: row ${JSON.stringify(keys.map(k => got[k]))}, expected ${JSON.stringify(keys.map(k => want[k]))}`
+          }
+          return null
+        }
         let applies = 0
         for (const step of chain) {
           const f = step[1] as Field
@@ -1011,10 +1087,10 @@ describe('lost replies in every short chain', () => {
             mode = step.slice(0, 2)
             fired = false
             const saved = await chat.apply()
-            if (!fired) return saved ? 'skip' : `${tag}: apply failed with nothing injected (${chat.error.value})`
-            if (saved) return `${tag}: «Saved!» after a failed write`
+            if (!fired) return saved ? { failure: check(), whole: false } : fail(`apply failed with nothing injected (${chat.error.value})`)
+            if (saved) return fail('«Saved!» after a failed write')
             if (made && !applies++) {
-              const id = endpoint.sql.prepare('SELECT id FROM projects WHERE name = ?').pluck().get(tag) as string
+              const id = sql.projectsNamed.get(tag) as string
               first.p = card.p = { projectId: id }
             }
             if (step.endsWith('R')) {
@@ -1034,39 +1110,25 @@ describe('lost replies in every short chain', () => {
         }
         noteEdits()
         mode = 'ok'
-        if (!await chat.apply()) return `${tag}: the last apply failed (${chat.error.value})`
-        if (chat.draft.value.some(a => a.id === 'tb')) return `${tag}: «Saved!» with the card still in the draft`
-        const rows = rowsOf(tag)
-        if (rows.length !== 1) return `${tag}: ${rows.length} task rows`
-        if (made) {
-          const count = endpoint.sql.prepare('SELECT count(*) FROM projects WHERE name = ?').pluck().get(tag)
-          if (count !== 1) return `${tag}: ${count} projects`
-        }
-        const want = Object.assign({}, ...FIELDS.map(f => (touched.has(f) ? card[f] : elsewhere[f] ?? first[f]))) as Values
-        const got = rows[0]!
-        const keys = ['title', 'dueDate', 'dueTime', 'projectId'] as const
-        if (keys.some(k => got[k] !== want[k])) {
-          return `${tag}: row ${JSON.stringify(keys.map(k => got[k]))}, expected ${JSON.stringify(keys.map(k => want[k]))}`
-        }
-        return null
+        if (!await chat.apply()) return fail(`the last apply failed (${chat.error.value})`)
+        return { failure: check(), whole: true }
       }
+      finally {
+        // Keep the tables small: every lookup by tag scans them.
+        sql.dropTasks.run(tag)
+        for (const id of sql.projectsNamed.all(tag)) counters.projectList.splice(counters.projectList.findIndex(p => p.id === id), 1)
+        sql.dropProjects.run(tag)
+      }
+    }
 
-      const failures: string[] = []
-      const ran: string[] = []
-      for (const made of [false, true]) {
-        for (const chain of chains()) {
-          const result = await run(chain, made)
-          if (result === 'skip') continue
-          ran.push(`${made ? 'created' : 'existing'}: ${chain.join(' ')}`)
-          if (result) failures.push(result)
-        }
-      }
-      expect(failures).toEqual([])
-      // The chain the sixth review found, for both kinds of project.
-      expect(ran).toEqual(expect.arrayContaining(['existing: LCR Et LUR Vt', 'created: LCR Ep LUR Vp']))
+    const failures: string[] = []
+    const ran: string[] = []
+    for (const chain of ALL) {
+      if (testOf(chain) !== key) continue
+      const { failure, whole } = await run(chain)
+      if (whole) ran.push(chain.join(' '))
+      if (failure) failures.push(failure)
     }
-    finally {
-      endpoint.close()
-    }
-  }, 60_000) // ~5000 chains: about 8 s on an idle machine, three times that under load
+    return { failures, ran }
+  }
 })
