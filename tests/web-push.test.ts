@@ -39,6 +39,9 @@ const sent: Array<{ title: string; body: string; tag: string }> = []
 // Endpoint paths that received a push, and paths whose next push gets a 500.
 const deliveredTo: string[] = []
 const failOnce = new Set<string>()
+// Endpoint paths the push service reports as gone (410), and every request path.
+const gone = new Set<string>()
+const requested: string[] = []
 let pushService: Server
 
 /** RFC 8291 aes128gcm, as the browser decrypts a push message. */
@@ -80,6 +83,8 @@ beforeAll(async () => {
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
+      requested.push(req.url!)
+      if (gone.has(req.url!)) return res.writeHead(410).end()
       if (failOnce.delete(req.url!)) return res.writeHead(500).end()
       sent.push(JSON.parse(decrypt(Buffer.concat(chunks))))
       deliveredTo.push(req.url!)
@@ -104,6 +109,8 @@ beforeEach(() => {
   sent.length = 0
   deliveredTo.length = 0
   failOnce.clear()
+  gone.clear()
+  requested.length = 0
   db.delete(schema.tasks).run()
   db.delete(schema.routines).run()
   db.delete(schema.pushSubscriptions).where(ne(schema.pushSubscriptions.id, SUBSCRIPTION)).run()
@@ -354,6 +361,60 @@ describe('web push', () => {
     await tick(new Date(2026, 5, 2, 0, 1, 30))
 
     expect(sent.map(push => push.tag)).toEqual([`task-${id}-2`])
+  })
+
+  /** Runs `body` with the server process in timezone `tz`. */
+  async function withServerTz(tz: string, body: () => Promise<void>) {
+    const previous = process.env.TZ
+    process.env.TZ = tz
+    try { await body() }
+    finally {
+      if (previous === undefined) delete process.env.TZ
+      else process.env.TZ = previous
+    }
+  }
+
+  it('reminds a day ahead of a task due two days past the server date', async () => {
+    await withServerTz('UTC', async () => {
+      const tz = 'Pacific/Kiritimati'
+      const tick = startScheduler()
+      db.update(schema.pushSubscriptions).set({ tz }).run()
+      const id = addReminder('[1440]', '2026-06-03', '00:01')
+
+      await tick(wallTimeIn(tz, 2026, 5, 2, 0, 0, 30))
+      await tick(wallTimeIn(tz, 2026, 5, 2, 0, 1, 30))
+      await tick(wallTimeIn(tz, 2026, 5, 2, 0, 2, 30))
+
+      expect(sent.map(push => push.tag)).toEqual([`task-${id}-1440`])
+    })
+  })
+
+  it('reminds a week ahead of 23:59 in the timezone furthest ahead of the server', async () => {
+    // Server at UTC−12, subscription at UTC+14: the subscription's date is two
+    // days past the server's, and the task is due 7 days after that.
+    await withServerTz('Etc/GMT+12', async () => {
+      const tz = 'Pacific/Kiritimati'
+      const tick = startScheduler()
+      db.update(schema.pushSubscriptions).set({ tz }).run()
+      const id = addReminder('[10080]', '2026-06-09', '23:59')
+
+      await tick(wallTimeIn(tz, 2026, 5, 2, 23, 59, 30))
+
+      expect(sent.map(push => push.tag)).toEqual([`task-${id}-10080`])
+    })
+  })
+
+  it('stops sending to a subscription the push service reports as gone', async () => {
+    const tick = startScheduler()
+    const phone = addSubscription()
+    gone.add(phone)
+    const first = addReminder('[2]')
+    const second = addReminder('[2]')
+
+    await tick(0)
+
+    expect(requested.filter(path => path === phone)).toEqual([phone])
+    expect(sent.map(push => push.tag).sort()).toEqual([`task-${first}-2`, `task-${second}-2`].sort())
   })
 
   it('reminds about a task before it is due', async () => {
