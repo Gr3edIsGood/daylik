@@ -87,9 +87,9 @@ async function setup(cached: boolean | null = true) {
   if (cached !== null) answerCheck(cached)
   const speech = useSpeech()
   /** What the press came to; undefined while it is pending. */
-  const press = () => {
+  const press = (on = speech) => {
     const attempt: { text?: string; code?: string; heard?: string } = {}
-    speech.record().then(text => { attempt.text = text }, ({ code, heard }) => Object.assign(attempt, { code, heard }))
+    on.record().then(text => { attempt.text = text }, ({ code, heard }) => Object.assign(attempt, { code, heard }))
     return attempt
   }
   const recordOnce = async () => {
@@ -99,8 +99,51 @@ async function setup(cached: boolean | null = true) {
     await settle()
     return attempt
   }
-  return { speech, press, recordOnce, answerCheck }
+  return { speech, press, recordOnce, answerCheck, useSpeech }
 }
+
+describe('two voice surfaces open at once', () => {
+  it('share one microphone: the second neither opens it nor ends the recording of the first', async () => {
+    const { speech, press, useSpeech } = await setup()
+    const other = useSpeech()
+    const first = press()
+    await settle()
+    const second = press(other)
+    await settle()
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    expect(second.code).toBe('cancelled')
+
+    other.cancel()
+    other.stop()
+    expect(speech.recording.value).toBe(true)
+    speech.stop()
+    await settle()
+    expect(first.text).toBe('купить хлеб')
+
+    const next = press(other)
+    await settle()
+    expect(other.recording.value).toBe(true)
+    other.stop()
+    await settle()
+    expect(next.text).toBe('купить хлеб')
+    expect(live()).toBe(0)
+  })
+
+  it('one that opens as the recording one closes can record right away', async () => {
+    const { speech, press, useSpeech } = await setup()
+    press()
+    await settle()
+    const other = useSpeech()
+    speech.cancel()
+    press(other)
+    await settle()
+    expect(other.recording.value).toBe(true)
+    expect(live()).toBe(1)
+    other.stop()
+    await settle()
+    expect(live()).toBe(0)
+  })
+})
 
 describe('while the model is being checked', () => {
   it('a second press does not open a second microphone', async () => {
