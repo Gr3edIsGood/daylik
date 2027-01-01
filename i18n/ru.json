@@ -548,8 +548,20 @@
       "daily": "Каждый день",
       "weekly": "Каждую неделю",
       "monthly": "Каждый месяц",
-      "yearly": "Каждый год"
-    }
+      "yearly": "Каждый год",
+      "custom": "Свой интервал"
+    },
+    "recurrence_every": "Раз в {n} {unit}",
+    "recurrence_every_prefix": "Раз в",
+    "recurrence_units": {
+      "daily": "день | дня | дней",
+      "weekly": "неделю | недели | недель",
+      "monthly": "месяц | месяца | месяцев",
+      "yearly": "год | года | лет"
+    },
+    "recurrence_interval": "Интервал повтора",
+    "recurrence_unit": "Единица интервала",
+    "recurrence_interval_error": "Введите целое число от 1 до {max}"
   },
   "project": {
     "new": "Новый проект",

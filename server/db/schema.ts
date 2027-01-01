@@ -45,6 +45,7 @@ export const tasks = sqliteTable('tasks', {
   labels:      text('labels').notNull().default('[]'),
   notifyTimes: text('notify_times'),  // JSON number[] — minutes before due time, e.g. [30, 60]
   recurrence:  text('recurrence'),    // 'daily' | 'weekly' | 'monthly' | 'yearly' | null
+  recurrenceInterval: integer('recurrence_interval').notNull().default(1), // every N days/weeks/months/years
   idempotencyKey: text('idempotency_key'), // client key of a create; a retry with it returns the same task
   writeSeq:    integer('write_seq'),       // latest client write number; an older write never overwrites it
   createdAt:   text('created_at').notNull(),

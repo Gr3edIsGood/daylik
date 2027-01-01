@@ -119,7 +119,7 @@ function seedAccount(u: string) {
   const ts = '2026-12-01T10:00:00.000Z'
   insert('projects', { id: `inbox-${u}`, user_id: u, name: 'Inbox', icon: '📥', created_at: ts, updated_at: ts })
   insert('projects', { id: `${u}-proj`, user_id: u, name: 'Ремонт', description: 'кухня', type: 'retainer', retainer_rate: 1500.5, billing_cycle: 'monthly', client: 'ООО', created_at: ts, updated_at: ts })
-  insert('tasks', { id: `${u}-t1`, user_id: u, project_id: `${u}-proj`, title: 'Купить плитку', status: 'done', priority: 'high', due_date: '2027-01-05', due_time: '09:30', labels: '["дом"]', notify_times: '[30]', recurrence: 'weekly', created_at: ts, updated_at: ts })
+  insert('tasks', { id: `${u}-t1`, user_id: u, project_id: `${u}-proj`, title: 'Купить плитку', status: 'done', priority: 'high', due_date: '2027-01-05', due_time: '09:30', labels: '["дом"]', notify_times: '[30]', recurrence: 'weekly', recurrence_interval: 2, created_at: ts, updated_at: ts })
   insert('tasks', { id: `${u}-t2`, user_id: u, project_id: `inbox-${u}`, title: 'Позвонить', created_at: ts, updated_at: ts })
   insert('routines', { id: `${u}-r1`, user_id: u, title: 'Зарядка', repeat_days: '[1,3,5]', notify_times: '["07:00"]', active: 0, created_at: ts, updated_at: ts })
   insert('routine_completions', { id: `${u}-rc1`, user_id: u, routine_id: `${u}-r1`, date: '2027-01-04' })
@@ -531,7 +531,10 @@ describe('refusals', () => {
     const backup = await createBackup(u)
     const key = objectFor(backup.id)
     const archive = JSON.parse(objects.get(key)!.toString('utf8'))
-    for (const task of archive.data.tasks) delete task.recurrence
+    for (const task of archive.data.tasks) {
+      delete task.recurrence
+      delete task.recurrenceInterval
+    }
     for (const routine of archive.data.routines) delete routine.category
     const bytes = Buffer.from(JSON.stringify(archive))
     objects.set(key, bytes)
@@ -540,6 +543,7 @@ describe('refusals', () => {
 
     await restore(u, backup.id)
     expect(sqlite.prepare(`SELECT recurrence FROM tasks WHERE user_id = ?`).pluck().all(u)).toEqual([null, null])
+    expect(sqlite.prepare(`SELECT recurrence_interval FROM tasks WHERE user_id = ?`).pluck().all(u)).toEqual([1, 1])
     expect(sqlite.prepare(`SELECT category FROM routines WHERE user_id = ?`).pluck().all(u)).toEqual(['General'])
   })
 

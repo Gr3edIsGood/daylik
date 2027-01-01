@@ -57,6 +57,7 @@ export interface Task {
   labels: string[]
   notifyTimes?: number[]    // minutes before due time to send push, e.g. [30, 60]
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
+  recurrenceInterval?: number  // repeat every N units of `recurrence`; 1 when absent
   /** Server write order of the task: the last applied edit; a lower number loses. */
   writeSeq?: number | null
   createdAt: string

@@ -548,8 +548,20 @@
       "daily": "Daily",
       "weekly": "Weekly",
       "monthly": "Monthly",
-      "yearly": "Yearly"
-    }
+      "yearly": "Yearly",
+      "custom": "Custom"
+    },
+    "recurrence_every": "Every {n} {unit}",
+    "recurrence_every_prefix": "Every",
+    "recurrence_units": {
+      "daily": "day | days",
+      "weekly": "week | weeks",
+      "monthly": "month | months",
+      "yearly": "year | years"
+    },
+    "recurrence_interval": "Repeat interval",
+    "recurrence_unit": "Interval unit",
+    "recurrence_interval_error": "Enter a whole number from 1 to {max}"
   },
   "project": {
     "new": "New Project",
