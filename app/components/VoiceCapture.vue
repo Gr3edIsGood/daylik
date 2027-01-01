@@ -9,10 +9,13 @@ import {
   asrDownloadFailed,
   asrModelSaved,
   asrModelState,
+  asrOlderBytes,
   asrProgress,
+  asrReplacing,
   cancelAsrDownload,
   checkAsrModel,
   downloadAsrModel,
+  replaceOlderAsrModel,
 } from '~/lib/speechRecognizer'
 
 /**
@@ -149,6 +152,7 @@ function editLast() {
 /** The user tapped the mic while recognition wasn't ready: no model on the device, or it didn't start. */
 const modelOffer = ref(false)
 const downloadMb = computed(() => Math.round(asrDownloadBytes.value / 1e6))
+const olderMb = computed(() => Math.round(asrOlderBytes.value / 1e6))
 const downloadPercent = computed(() => Math.round(asrProgress.value * 100))
 
 if (speech.isSupported) onMounted(checkAsrModel)
@@ -456,9 +460,15 @@ onBeforeUnmount(() => {
           </template>
         </div>
 
-        <p v-if="asrModelState === 'ready' && !asrModelSaved" class="text-xs text-muted-foreground">
-          {{ t('voice.model.not_saved') }}
-        </p>
+        <template v-if="asrModelState === 'ready' && !asrModelSaved">
+          <div v-if="asrOlderBytes" class="space-y-2 rounded-2xl bg-secondary p-4">
+            <p class="text-base">{{ t('voice.model.not_saved_older') }}</p>
+            <UiButton variant="outline" class="h-auto min-h-10 whitespace-normal" :disabled="asrReplacing" @click="replaceOlderAsrModel()">
+              {{ t('voice.model.replace_older', { mb: olderMb }) }}
+            </UiButton>
+          </div>
+          <p v-else class="text-xs text-muted-foreground">{{ t('voice.model.not_saved') }}</p>
+        </template>
 
         <div v-if="errorText" role="alert" class="flex flex-col items-start gap-2 text-base text-destructive">
           <span class="flex-1">{{ errorText }}</span>

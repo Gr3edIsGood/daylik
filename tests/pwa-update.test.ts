@@ -47,7 +47,7 @@ async function openWindow(build = 'r1', readyState = 'complete') {
   const { default: plugin } = await import('../app/plugins/pwa-register.client')
   ;(plugin as unknown as (app: object) => void)({ hook: (name: string, fn: () => Promise<void>) => hooks.set(name, fn) })
   await settle()
-  return { ...pwa.usePwa(), duringRecording: pwa.duringRecording, asrModelState: speech.asrModelState }
+  return { ...pwa.usePwa(), duringRecording: pwa.duringRecording, asrModelState: speech.asrModelState, asrReplacing: speech.asrReplacing }
 }
 
 /** Lets promises and message channels run; timers in these tests are real. */
@@ -75,6 +75,8 @@ beforeEach(() => {
   })
   vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { reload } }))
   vi.stubGlobal('navigator', { serviceWorker: container, locks: { request: vi.fn((_name, _options, hold) => hold()) } })
+  // The HTTP cache cleanup is done; http-cache-cleanup.test.ts covers it.
+  vi.stubGlobal('localStorage', { getItem: () => '1' })
   vi.stubGlobal('defineNuxtPlugin', (setup: unknown) => setup)
   vi.stubGlobal('$fetch', fetchLatest)
   vi.stubGlobal('ref', ref)
@@ -171,6 +173,9 @@ describe('pressing «Update»', () => {
     app.asrModelState.value = 'downloading'
     await app.update()
     app.asrModelState.value = 'ready'
+    app.asrReplacing.value = true
+    await app.update()
+    app.asrReplacing.value = false
     await settle()
     expect(app.updateBlocked.value).toBe(false)
     expect(next.received).not.toContain('SKIP_WAITING')

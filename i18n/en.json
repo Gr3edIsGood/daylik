@@ -508,6 +508,8 @@
       "failed": "Couldn't download the model. Check your connection and try again.",
       "unavailable": "Speech recognition didn't start. Check your connection and try again. This doesn't delete a downloaded model.",
       "not_saved": "The browser didn't allow storing the model on this device. Voice works, but the model will need downloading again after you close the app.",
+      "not_saved_older": "There wasn't enough space to save the new model. Voice works, but the model will need downloading again after you close the app. The previous model is taking up space, and this version of the app can't use it.",
+      "replace_older": "Delete the previous one ({mb} MB) and save the new one",
       "notice": "The speech recognizer is free software based on TinyASR (© Dmytro Karaush and other authors). It is licensed under the GNU GPL v3 or any later version, without any warranty; you may redistribute it under that license.",
       "license": "License and source code"
     }

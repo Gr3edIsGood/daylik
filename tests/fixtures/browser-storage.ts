@@ -6,11 +6,13 @@ export class FakeCaches {
   /** Insertion order is creation order, as in browsers. */
   readonly stores = new Map<string, Map<string, { bytes: ArrayBuffer; status: number }>>()
   quota = Infinity
+  /** Like Chrome, a deleted cache takes up its space until the page is gone; deleted entries don't. */
+  private ghosts = 0
 
   constructor(private readonly fetchFile: (request: Request | string) => Promise<Response>) {}
 
   usage() {
-    let sum = 0
+    let sum = this.ghosts
     for (const store of this.stores.values()) for (const { bytes } of store.values()) sum += bytes.byteLength
     return sum
   }
@@ -23,7 +25,10 @@ export class FakeCaches {
 
   async keys() { return [...this.stores.keys()] }
   async has(name: string) { return this.stores.has(name) }
-  async delete(name: string) { return this.stores.delete(name) }
+  async delete(name: string) {
+    for (const { bytes } of this.stores.get(name)?.values() ?? []) this.ghosts += bytes.byteLength
+    return this.stores.delete(name)
+  }
 
   async match(key: string | Request, { cacheName }: { cacheName?: string } = {}) {
     for (const name of cacheName ? [cacheName] : [...this.stores.keys()]) {

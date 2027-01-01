@@ -6,7 +6,7 @@
  * window, and only the window where the user pressed the button.
  */
 import { useOnline } from '@vueuse/core'
-import { asrModelState } from '~/lib/speechRecognizer'
+import { asrModelState, asrReplacing } from '~/lib/speechRecognizer'
 
 const ACTIVATION_TIMEOUT_MS = 10_000
 const REPLY_TIMEOUT_MS = 5_000
@@ -19,8 +19,8 @@ let _registration: ServiceWorkerRegistration | null = null
 let _offered: string | null = null
 let _dismissed: string | null = null
 
-/** A reload now would lose a recording or a model download. */
-const _busy = computed(() => _recordings.value > 0 || asrModelState.value === 'downloading')
+/** A reload now would lose a recording or the model. */
+const _busy = computed(() => _recordings.value > 0 || asrModelState.value === 'downloading' || asrReplacing.value)
 
 /** Keeps the update from reloading the window until `work` settles. */
 export async function duringRecording<T>(work: Promise<T>): Promise<T> {
@@ -45,22 +45,22 @@ export async function checkInstalledUpdate(reg: ServiceWorkerRegistration, curre
   _registration = reg
   // No waiting worker but another build in control: the update was accepted in another window.
   const newest = reg.waiting ?? navigator.serviceWorker.controller
-  const build = newest && await buildOf(newest)
+  const build = newest && await askWorker<string>(newest, 'GET_BUILD')
   if (build && build !== currentBuild) offerUpdate(build)
 }
 
-/** Workers from before the update offer don't answer. */
-function buildOf(worker: ServiceWorker): Promise<string | null> {
+/** Null from workers that don't know the question, such as those from before the update offer. */
+export function askWorker<T>(worker: ServiceWorker, type: 'GET_BUILD' | 'COUNT_WINDOWS'): Promise<T | null> {
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel()
-    const settle = (build: string | null) => {
+    const settle = (answer: T | null) => {
       clearTimeout(timer)
       port1.close()
-      resolve(build)
+      resolve(answer)
     }
     const timer = setTimeout(settle, REPLY_TIMEOUT_MS, null)
     port1.onmessage = event => settle(event.data ?? null)
-    worker.postMessage({ type: 'GET_BUILD' }, [port2])
+    worker.postMessage({ type }, [port2])
   })
 }
 

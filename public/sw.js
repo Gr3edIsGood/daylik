@@ -110,6 +110,10 @@ self.addEventListener('notificationclick', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') self.skipWaiting()
   if (event.data?.type === 'GET_BUILD') event.ports[0].postMessage(BUILD_ID)
+  if (event.data?.type === 'COUNT_WINDOWS') {
+    event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      .then((list) => event.ports[0].postMessage(list.length)))
+  }
   // A window has just opened; the one it replaced may have been the last on an old build.
   if (event.data?.type === 'WINDOW_READY') event.waitUntil(dropOldShells())
 })

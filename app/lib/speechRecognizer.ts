@@ -25,6 +25,10 @@ export const asrProgress = ref(0)
 export const asrDownloadFailed = ref(false)
 /** False when the browser refused to store the model: it works until the app is closed. */
 export const asrModelSaved = ref(true)
+/** Above 0 when the model wasn't saved because an older one, of this size, takes up the space. */
+export const asrOlderBytes = ref(0)
+/** The older model is being replaced: the only saved copy is incomplete until this ends. */
+export const asrReplacing = ref(false)
 
 let worker: Worker | null = null
 let recordingSeq = 0
@@ -37,8 +41,20 @@ function send(message: ToRecognizer, transfer: Transferable[] = []) {
   worker.postMessage(message, transfer)
 }
 
+const startWorker = () => new Worker(new URL('./recognizer/worker.ts', import.meta.url), { type: 'module' })
+
+/** Is the whole model on the device? Asks on the side, without loading it or touching the state above. */
+export function isAsrModelSaved(): Promise<boolean> {
+  const asked = startWorker()
+  return new Promise<boolean>((resolve) => {
+    asked.addEventListener('message', ({ data }: MessageEvent<FromRecognizer>) => resolve(data.type === 'status' && data.cached))
+    asked.addEventListener('error', () => resolve(false))
+    asked.postMessage({ type: 'status' } satisfies ToRecognizer)
+  }).finally(() => asked.terminate())
+}
+
 function createWorker(): Worker {
-  const created = new Worker(new URL('./recognizer/worker.ts', import.meta.url), { type: 'module' })
+  const created = startWorker()
   created.addEventListener('message', (event: MessageEvent<FromRecognizer>) => {
     const message = event.data
     switch (message.type) {
@@ -55,6 +71,8 @@ function createWorker(): Worker {
       case 'loaded':
         asrModelState.value = 'ready'
         asrModelSaved.value = message.saved
+        asrOlderBytes.value = message.olderBytes
+        asrReplacing.value = false
         break
       case 'load_failed':
         if (message.reason === 'engine') {
@@ -95,6 +113,7 @@ function stopUnavailable() {
 function dropWorker() {
   worker?.terminate()
   worker = null
+  asrReplacing.value = false
   for (const { reject } of pending.values()) reject(new Error('Recognition stopped'))
   pending.clear()
 }
@@ -117,6 +136,12 @@ export function downloadAsrModel() {
   // refuse: the model is stored all the same, and is offered again if evicted.
   navigator.storage?.persist?.().catch(err => console.warn('[speech] persistent storage:', err))
   send({ type: 'download' })
+}
+
+/** The user agreed to delete the older model so that the new one can be saved. */
+export function replaceOlderAsrModel() {
+  asrReplacing.value = true
+  send({ type: 'replace_older' })
 }
 
 export function cancelAsrDownload() {
