@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { restoreBackup } from '../app/lib/backups'
 import { useContactsStore } from '../app/stores/contacts'
 import { useFinanceStore } from '../app/stores/finance'
 import { useLibraryStore } from '../app/stores/library'
@@ -122,6 +123,43 @@ describe('undo window', () => {
     fetchMock.mockResolvedValueOnce({ ok: true, applied: true, writeSeq: 2 })
     await store.update('a', { title: 'kept' })
     expect(store.items[0]).toMatchObject({ id: 'a', title: 'kept' })
+    await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
+    expect(sent()).toEqual([])
+  })
+})
+
+describe('writes that bring hidden items back', () => {
+  it('restoring a backup drops every waiting deletion before its request goes out', async () => {
+    const tasks = seedTasks('a', 'b')
+    const projects = useProjectsStore()
+    projects.all = [{ id: 'p2', name: 'P2' }] as never
+    const pending = usePendingDeletions()
+    tasks.remove('a')
+    await vi.advanceTimersByTimeAsync(4_000)
+    projects.remove('p2')
+
+    // The request outlives the undo window: nothing may be sent meanwhile either.
+    const { promise, resolve } = Promise.withResolvers<unknown>()
+    fetchMock.mockReturnValueOnce(promise)
+    const restoring = restoreBackup('b1')
+    expect(fetchMock.mock.calls).toEqual([['/api/backups/b1/restore', { method: 'POST', body: { confirm: true } }]])
+    expect(pending.entries).toEqual([])
+    await vi.advanceTimersByTimeAsync(UNDO_WINDOW_MS)
+    resolve({ safetyBackup: { id: 'safety' } })
+    await restoring
+    await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
+
+    expect(sent()).toEqual([])
+    expect(ids(tasks.items)).toEqual(['a', 'b'])
+    expect(ids(projects.items)).toEqual(['p2'])
+  })
+
+  it('a repeated create that returns a hidden task keeps it', async () => {
+    const store = seedTasks('a', 'b')
+    store.remove('a')
+    fetchMock.mockResolvedValueOnce(task('a'))
+    await store.add({ projectId: 'p1', title: 'a', status: 'todo', priority: 'medium', labels: [] }, { idempotencyKey: 'key' })
+    expect(ids(store.items)).toEqual(['a', 'b'])
     await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
     expect(sent()).toEqual([])
   })

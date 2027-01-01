@@ -94,6 +94,12 @@ export const usePendingDeletions = defineStore('pendingDeletions', {
       return true
     },
 
+    /** Shows everything again; only requests already on their way are left. */
+    cancelAll() {
+      this.entries = this.entries.filter(e => e.sending)
+      this.arm()
+    },
+
     undo(entry: PendingDeletion) {
       if (this.cancel(entry.kind, entry.id)) this.notify('restored', 'undo.restored', { label: entry.label })
     },

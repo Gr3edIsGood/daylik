@@ -609,6 +609,8 @@ export function useAssistant() {
    */
   async function writeTaskUpdate(actionId: string, taskId: string, data: Partial<Task>, idempotencyKey?: string): Promise<void> {
     const keys = Object.keys(data)
+    // First of all: a hidden task has no recorded number and no «before» values.
+    tasksStore.keep(taskId)
     const before = tasksStore.byId?.(taskId)
     const base: Record<string, unknown> = {}
     if (before) for (const key of keys) base[key] = taskField(before, key)
