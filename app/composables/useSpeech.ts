@@ -34,6 +34,9 @@ export class SpeechError extends Error {
  */
 const joinNames = (names: string[]) => [...new Set(names)].join(' · ')
 
+/** The recording that holds the microphone: the docked panel and the /voice page can be open together. */
+let active: AbortController | null = null
+
 export function useSpeech() {
   const { locale } = useI18n()
   const projects = useProjectsStore()
@@ -53,8 +56,9 @@ export function useSpeech() {
   const seconds = ref(0)
 
   /**
-   * The pending record(), from the press to the transcript; aborted by cancel().
-   * There is never a second one: each opens its own microphone and releases it.
+   * This caller's pending record(), from the press to the transcript; aborted by
+   * cancel(). There is never a second one in the app (see `active`): each opens
+   * its own microphone and releases it.
    */
   let session: AbortController | null = null
   /** Ends the recording phase of the session. */
@@ -62,8 +66,9 @@ export function useSpeech() {
 
   async function record(): Promise<string> {
     if (!isSupported) throw new SpeechError('mic_unavailable')
-    if (session) throw new SpeechError('cancelled')
-    const { signal } = session = new AbortController()
+    if (session || (active && !active.signal.aborted)) throw new SpeechError('cancelled')
+    const own = session = active = new AbortController()
+    const { signal } = own
     try {
       // Cancelling doesn't wait for the permission prompt or the recognizer: capture() cleans up when they answer.
       return await new Promise<string>((resolve, reject) => {
@@ -73,6 +78,7 @@ export function useSpeech() {
     }
     finally {
       session = null
+      if (active === own) active = null
       finishRecording = null
       recording.value = false
       recognizing.value = false
