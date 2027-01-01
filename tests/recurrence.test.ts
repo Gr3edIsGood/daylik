@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { UNDO_LIMIT_MS, usePendingDeletions } from '../app/stores/pendingDeletions'
 import { useTasksStore } from '../app/stores/tasks'
 import type { Task } from '../app/types'
 
@@ -35,7 +36,7 @@ function createdTasks() {
 }
 
 /** Marks a task done through the store and returns the tasks it created. */
-async function complete(task: Pick<Task, 'dueDate' | 'recurrence'>) {
+async function complete(task: Partial<Task>) {
   await seedTask(task).updateStatus('old', 'done')
   return createdTasks()
 }
@@ -69,6 +70,72 @@ describe('updateStatus — next occurrence of a recurring task', () => {
     expect(created[0]).toMatchObject({ dueDate: next })
   })
 
+  it.each([
+    ['2026-01-30', 'daily', 3, '2026-02-02'],
+    ['2028-02-27', 'daily', 3, '2028-03-01'],
+    ['2027-02-27', 'daily', 3, '2027-03-02'],
+    ['2026-12-30', 'daily', 3, '2027-01-02'],
+    ['2026-03-28', 'daily', 3, '2026-03-31'],
+    ['2026-10-24', 'daily', 3, '2026-10-27'],
+    ['2026-01-01', 'daily', 365, '2027-01-01'],
+    ['2026-02-20', 'weekly', 2, '2026-03-06'],
+    ['2026-12-31', 'monthly', 2, '2027-02-28'],
+    ['2027-12-31', 'monthly', 2, '2028-02-29'],
+    ['2026-01-31', 'monthly', 3, '2026-04-30'],
+    ['2028-02-29', 'yearly', 4, '2032-02-29'],
+  ] as const)('%s %s, every %i → %s', async (dueDate, recurrence, recurrenceInterval, next) => {
+    const created = await complete({ dueDate, recurrence, recurrenceInterval, notifyTimes: [30] })
+    expect(created).toHaveLength(1)
+    expect(created[0]).toMatchObject({ dueDate: next, recurrence, recurrenceInterval, dueTime: '09:00', notifyTimes: [30] })
+  })
+
+  it('keeps to the schedule when an interval task is completed late', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 5, 20, 23, 30) })
+    expect(await complete({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3 }))
+      .toMatchObject([{ dueDate: '2026-06-04' }])
+  })
+
+  it('without a due date counts the interval from the local today', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 0, 31, 0, 30) })
+    expect(await complete({ recurrence: 'daily', recurrenceInterval: 3 })).toMatchObject([{ dueDate: '2026-02-03' }])
+  })
+
+  it.each(['deleted', 'deleted, then restored'] as const)('creates nothing when an interval task is %s', async (outcome) => {
+    vi.useFakeTimers()
+    const store = seedTask({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3 })
+    const pending = usePendingDeletions()
+    store.remove('old')
+    if (outcome === 'deleted, then restored') pending.undo(pending.entries[0]!)
+    await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
+    expect(createdTasks()).toEqual([])
+    if (outcome === 'deleted') return expect(store.all).toEqual([])
+    await store.updateStatus('old', 'done')
+    expect(createdTasks()).toMatchObject([{ dueDate: '2026-06-04', recurrenceInterval: 3 }])
+  })
+
+  it('creates nothing when the task is deleted while its completion is on its way', async () => {
+    vi.useFakeTimers()
+    const answer = Promise.withResolvers<object>()
+    vi.stubGlobal('$fetch', async (url: string, opts?: { body?: Record<string, unknown> }) => {
+      calls.push({ url, body: opts?.body ?? {} })
+      return opts?.body?._action === 'update' ? answer.promise : {}
+    })
+    const store = seedTask({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3 })
+    const completing = store.updateStatus('old', 'done')
+    store.remove('old')
+    answer.resolve({ ok: true, applied: true, writeSeq: 1 })
+    await completing
+    await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
+    expect(calls.map(c => c.body._action)).toEqual(['update', 'delete'])
+  })
+
+  it('creates nothing when the completion of an interval task is undone', async () => {
+    const store = seedTask({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3, status: 'done' })
+    await store.updateStatus('old', 'todo')
+    expect(createdTasks()).toEqual([])
+    expect(store.byId('old')).toMatchObject({ status: 'todo', dueDate: '2026-06-01', recurrenceInterval: 3 })
+  })
+
   it('creates nothing for a task without recurrence', async () => {
     expect(await complete({ dueDate: '2026-01-31', recurrence: null })).toEqual([])
   })
@@ -92,6 +159,12 @@ describe('saving a recurring task', () => {
       await store.updateStatus('old', 'done')
     }
     expect(createdTasks()).toMatchObject([{ ...fields, dueDate: '2026-01-29', status: 'todo' }])
+  })
+
+  it('uses an interval changed in the same save that completes the task', async () => {
+    const store = seedTask({ dueDate: '2026-01-15', recurrence: 'daily', recurrenceInterval: 3 })
+    await store.update('old', { recurrence: 'weekly', recurrenceInterval: 2, status: 'done' })
+    expect(createdTasks()).toMatchObject([{ dueDate: '2026-01-29', recurrence: 'weekly', recurrenceInterval: 2 }])
   })
 
   it('does not create an occurrence when recurrence is cleared on completion', async () => {

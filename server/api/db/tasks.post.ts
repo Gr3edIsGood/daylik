@@ -3,6 +3,7 @@ import { tasks, projects, users, pushSubscriptions } from '../../db/schema'
 import { eq, and, or, isNull, lt, sql } from 'drizzle-orm'
 import { sendNotification, setVapidDetails } from 'web-push'
 import { getProjectPermission, getProjectUserIds } from '../../utils/permissions'
+import { isRecurrenceInterval } from '../../../shared/recurrence'
 
 // ── Push helper (inline — same pattern as notification-scheduler) ─────────────
 async function sendSharePush(
@@ -38,6 +39,10 @@ export default defineEventHandler(async (event) => {
   const body   = await readBody(event)
   const now    = new Date().toISOString()
 
+  if (body.recurrenceInterval !== undefined && !isRecurrenceInterval(body.recurrenceInterval)) {
+    throw createError({ statusCode: 400, message: 'Invalid recurrence interval' })
+  }
+
   // ── DELETE — task creator OR project owner ───────────────────────────────
   if (body._action === 'delete') {
     const task = db.select({ userId: tasks.userId, projectId: tasks.projectId })
@@ -69,7 +74,7 @@ export default defineEventHandler(async (event) => {
     // Writable fields are whitelisted rather than spread from the body:
     // `userId` must never be client-settable, and an unknown key would blow
     // up Drizzle's set() builder at runtime.
-    const WRITABLE = ['title', 'description', 'status', 'priority', 'dueDate', 'dueTime', 'labels', 'notifyTimes', 'recurrence'] as const
+    const WRITABLE = ['title', 'description', 'status', 'priority', 'dueDate', 'dueTime', 'labels', 'notifyTimes', 'recurrence', 'recurrenceInterval'] as const
     const { id, _action, projectId, writeSeq, idempotencyKey, ...rest } = body
     const data: Record<string, unknown> = {}
     for (const k of WRITABLE) {
@@ -168,6 +173,7 @@ export default defineEventHandler(async (event) => {
     labels:      JSON.stringify(body.labels ?? []),
     notifyTimes: body.notifyTimes?.length ? JSON.stringify(body.notifyTimes) : null,
     recurrence:  body.recurrence ?? null,
+    recurrenceInterval: body.recurrenceInterval ?? 1,
     createdAt:   now,
     updatedAt:   now,
   }

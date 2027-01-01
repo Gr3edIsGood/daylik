@@ -9,6 +9,7 @@ const projectsStore = useProjectsStore()
 const tasksStore    = useTasksStore()
 const { t }         = useI18n()
 const projectLabel  = useProjectLabel()
+const recurrenceLabel = useRecurrenceLabel()
 const { formatShort, isOverdue, isToday } = useDate()
 const isDesktop = useIsDesktop()
 
@@ -130,7 +131,7 @@ function isTaskOverdue(task: Task) {
 function taskMeta(task: Task) {
   return [
     [dueDateLabel(task), task.dueTime].filter(Boolean).join(', '),
-    task.recurrence ? t(`task.recurrence.${task.recurrence}`) : '',
+    recurrenceLabel(task),
     task.priority === 'high' ? t('today.important') : '',
   ].filter(Boolean).join(' · ')
 }

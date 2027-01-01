@@ -17,13 +17,13 @@ function isAborted(err: unknown, controller: AbortController): boolean {
   return err instanceof Error && err.name === 'AbortError'
 }
 
-function nextRecurrenceDate(dueDate: string | undefined, recurrence: string): string {
+function nextRecurrenceDate(dueDate: string | undefined, recurrence: string, interval: number): string {
   const d = dueDate ? new Date(`${dueDate}T00:00:00`) : new Date()
   switch (recurrence) {
-    case 'daily':   d.setDate(d.getDate() + 1); break
-    case 'weekly':  d.setDate(d.getDate() + 7); break
-    case 'monthly': return addMonths(localDateKey(d), 1)
-    case 'yearly':  return addMonths(localDateKey(d), 12)
+    case 'daily':   d.setDate(d.getDate() + interval); break
+    case 'weekly':  d.setDate(d.getDate() + 7 * interval); break
+    case 'monthly': return addMonths(localDateKey(d), interval)
+    case 'yearly':  return addMonths(localDateKey(d), 12 * interval)
   }
   return localDateKey(d)
 }
@@ -150,19 +150,22 @@ export const useTasksStore = defineStore('tasks', {
         updatedAt: new Date().toISOString(),
       }
       this.all[idx] = task
-      // Completing a recurring task → spawn next occurrence from the saved fields
-      if (previousStatus !== 'done' && task.status === 'done' && task.recurrence) {
+      // Completing a recurring task → spawn next occurrence from the saved fields,
+      // unless the task was deleted while the request was on its way.
+      const deleted = usePendingDeletions().hidden.has(`task:${id}`)
+      if (previousStatus !== 'done' && task.status === 'done' && task.recurrence && !deleted) {
         await this.add({
           projectId:  task.projectId,
           title:      task.title,
           description: task.description,
           status:     'todo',
           priority:   task.priority,
-          dueDate:    nextRecurrenceDate(task.dueDate, task.recurrence),
+          dueDate:    nextRecurrenceDate(task.dueDate, task.recurrence, task.recurrenceInterval ?? 1),
           dueTime:    task.dueTime,
           labels:     task.labels,
           notifyTimes: task.notifyTimes,
           recurrence: task.recurrence,
+          recurrenceInterval: task.recurrenceInterval,
         })
       }
       return true

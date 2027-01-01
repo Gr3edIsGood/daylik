@@ -192,6 +192,10 @@ if (!existingCols('routines').includes('notify_times')) {
 if (!existingCols('tasks').includes('recurrence')) {
   sqlite.exec(`ALTER TABLE tasks ADD COLUMN recurrence TEXT`)
 }
+// Existing repeating tasks keep repeating every single day/week/month/year.
+if (!existingCols('tasks').includes('recurrence_interval')) {
+  sqlite.exec(`ALTER TABLE tasks ADD COLUMN recurrence_interval INTEGER NOT NULL DEFAULT 1`)
+}
 if (!existingCols('tasks').includes('idempotency_key')) {
   sqlite.exec(`ALTER TABLE tasks ADD COLUMN idempotency_key TEXT`)
 }

@@ -36,6 +36,7 @@ export function useToday() {
   const routinesStore = useRoutinesStore()
   const projectsStore = useProjectsStore()
   const { t, locale } = useI18n()
+  const recurrenceLabel = useRecurrenceLabel()
 
   // Ticking clock: moves the "now" mark and rolls the page over at midnight.
   const now   = useNow({ scheduler: tick => useIntervalFn(tick, 15_000) })
@@ -50,7 +51,7 @@ export function useToday() {
       title: task.title,
       note:  [
         project && !isInbox(project) ? project.name : '',
-        task.recurrence ? t(`task.recurrence.${task.recurrence}`) : '',
+        recurrenceLabel(task),
         task.priority === 'high' ? t('today.important') : '',
       ].filter(Boolean).join(' · '),
       time,

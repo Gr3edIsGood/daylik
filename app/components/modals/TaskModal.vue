@@ -2,6 +2,7 @@
 import type { Task, TaskStatus, TaskPriority } from '~/types'
 import { useTasksStore }    from '~/stores/tasks'
 import { useProjectsStore } from '~/stores/projects'
+import { MAX_RECURRENCE_INTERVAL, isRecurrenceInterval } from '#shared/recurrence'
 
 const props = defineProps<{ show: boolean; task?: Task | null; defaultProjectId?: string; defaultStatus?: TaskStatus }>()
 const emit  = defineEmits<{ close: []; saved: [Task] }>()
@@ -34,6 +35,7 @@ function minsLabel(m: number): string {
 
 const RECURRENCE_OPTIONS = ['daily', 'weekly', 'monthly', 'yearly'] as const
 type RecurrenceValue = typeof RECURRENCE_OPTIONS[number]
+const REPEAT_CHIPS = [...RECURRENCE_OPTIONS, 'custom'] as const
 
 const form = reactive({
   title: '', description: '',
@@ -41,7 +43,24 @@ const form = reactive({
   dueDate: '', dueTime: '', labels: '',
   notifyTimes: [] as number[],
   recurrence: null as RecurrenceValue | null,
+  customInterval: false, interval: '2',
 })
+
+const activeRepeat = computed(() => (form.recurrence && form.customInterval ? 'custom' : form.recurrence))
+
+/** What will be saved: 1 for the plain repeats, null while the typed interval is invalid. */
+const recurrenceInterval = computed(() => {
+  if (!form.recurrence || !form.customInterval) return 1
+  const text = form.interval.trim()
+  const n = /^\d+$/.test(text) ? Number(text) : null
+  return isRecurrenceInterval(n) ? n : null
+})
+
+function pickRepeat(chip: typeof REPEAT_CHIPS[number]) {
+  form.customInterval = chip === 'custom'
+  if (chip !== 'custom') form.recurrence = chip
+  else form.recurrence ??= 'daily'
+}
 
 const showNotifyAdd = ref(false)
 
@@ -49,6 +68,7 @@ watch(() => props.show, (v) => {
   if (!v) return
   showNotifyAdd.value = false
   if (props.task) {
+    const interval = props.task.recurrenceInterval ?? 1
     Object.assign(form, {
       title: props.task.title, description: props.task.description || '',
       projectId: props.task.projectId, status: props.task.status, priority: props.task.priority,
@@ -56,6 +76,7 @@ watch(() => props.show, (v) => {
       labels: props.task.labels.join(', '),
       notifyTimes: [...(props.task.notifyTimes ?? [])],
       recurrence: (props.task.recurrence ?? null) as RecurrenceValue | null,
+      customInterval: interval > 1, interval: String(interval > 1 ? interval : 2),
     })
   } else {
     Object.assign(form, {
@@ -64,7 +85,7 @@ watch(() => props.show, (v) => {
       status: props.defaultStatus ?? 'todo', priority: 'medium',
       dueDate: '', dueTime: '', labels: '',
       notifyTimes: [],
-      recurrence: null,
+      recurrence: null, customInterval: false, interval: '2',
     })
   }
 }, { immediate: true })
@@ -100,7 +121,7 @@ const PRIORITY_OPTIONS: PrioOpt[] = [
 
 async function save() {
   if (readOnly.value) return
-  if (!form.title.trim()) return
+  if (!form.title.trim() || recurrenceInterval.value === null) return
   const labels = form.labels.split(',').map((l) => l.trim()).filter(Boolean)
   let saved: Task
   if (props.task) {
@@ -108,7 +129,7 @@ async function save() {
       title: form.title.trim(), description: form.description.trim() || undefined,
       projectId: form.projectId, status: form.status, priority: form.priority,
       dueDate: form.dueDate || undefined, dueTime: form.dueTime || undefined, labels,
-      notifyTimes: form.notifyTimes, recurrence: form.recurrence,
+      notifyTimes: form.notifyTimes, recurrence: form.recurrence, recurrenceInterval: recurrenceInterval.value,
     })
     // Superseded by a newer update of the same task in this tab: the write did
     // not land, so the modal stays open instead of reporting a saved task.
@@ -120,7 +141,7 @@ async function save() {
       projectId: form.projectId || projectsStore.inboxId || '',
       status: form.status, priority: form.priority,
       dueDate: form.dueDate || undefined, dueTime: form.dueTime || undefined, labels,
-      notifyTimes: form.notifyTimes, recurrence: form.recurrence,
+      notifyTimes: form.notifyTimes, recurrence: form.recurrence, recurrenceInterval: recurrenceInterval.value,
     })
   }
   emit('saved', saved)
@@ -208,18 +229,44 @@ function deleteTask() {
             @click="form.recurrence = null"
           >{{ t('task.recurrence.none') }}</button>
           <button
-            v-for="r in RECURRENCE_OPTIONS"
+            v-for="r in REPEAT_CHIPS"
             :key="r"
             class="inline-flex items-center gap-1 h-8 rounded-full px-3 text-xs border transition-colors"
-            :class="form.recurrence === r
+            :class="activeRepeat === r
               ? 'bg-foreground text-background border-foreground'
               : 'bg-secondary border-transparent text-secondary-foreground hover:bg-muted'"
-            @click="form.recurrence = r"
+            @click="pickRepeat(r)"
           >
-            <svg v-if="form.recurrence === r" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="shrink-0"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            <svg v-if="activeRepeat === r" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="shrink-0"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
             {{ t(`task.recurrence.${r}`) }}
           </button>
         </div>
+        <template v-if="activeRepeat === 'custom'">
+          <div class="mt-2 flex items-center gap-2">
+            <span class="shrink-0 text-base">{{ t('task.recurrence_every_prefix') }}</span>
+            <UiInput
+              v-model="form.interval"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              maxlength="3"
+              class="w-16 shrink-0 text-center"
+              :aria-label="t('task.recurrence_interval')"
+              :aria-invalid="recurrenceInterval === null"
+              aria-describedby="task-interval-error"
+            />
+            <select
+              v-model="form.recurrence"
+              class="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :aria-label="t('task.recurrence_unit')"
+            >
+              <option v-for="r in RECURRENCE_OPTIONS" :key="r" :value="r">{{ t(`task.recurrence_units.${r}`, recurrenceInterval ?? 5) }}</option>
+            </select>
+          </div>
+          <p v-if="recurrenceInterval === null" id="task-interval-error" role="alert" class="mt-1 text-xs text-destructive">
+            {{ t('task.recurrence_interval_error', { max: MAX_RECURRENCE_INTERVAL }) }}
+          </p>
+        </template>
       </div>
 
       <!-- Priority — 3-chip toggle -->
@@ -336,7 +383,7 @@ function deleteTask() {
         <UiButton
           size="sm"
           class="flex-1 h-10"
-          :disabled="!form.title.trim()"
+          :disabled="!form.title.trim() || recurrenceInterval === null"
           @click="save"
         >
           {{ task ? t('common.save') : t('task.add') }}
