@@ -129,6 +129,62 @@ describe('updateStatus — next occurrence of a recurring task', () => {
     expect(calls.map(c => c.body._action)).toEqual(['update', 'delete'])
   })
 
+  it.each([
+    ['daily', 3, '2026-06-04'],
+    ['monthly', undefined, '2026-07-01'],
+  ] as const)('creates the next occurrence of a %s task when its deletion is undone after the completion came back', async (recurrence, recurrenceInterval, next) => {
+    vi.useFakeTimers()
+    const answer = Promise.withResolvers<object>()
+    vi.stubGlobal('$fetch', async (url: string, opts?: { body?: Record<string, unknown> }) => {
+      calls.push({ url, body: opts?.body ?? {} })
+      return opts?.body?._action === 'update' ? answer.promise : {}
+    })
+    const store = seedTask({ dueDate: '2026-06-01', recurrence, recurrenceInterval })
+    const pending = usePendingDeletions()
+    const completing = store.updateStatus('old', 'done')
+    store.remove('old')
+    answer.resolve({ ok: true, applied: true, writeSeq: 1 })
+    await completing
+    // Hidden for deletion: nothing is created while the deletion can still be undone.
+    expect(createdTasks()).toEqual([])
+    pending.undo(pending.entries[0]!)
+    expect(createdTasks()).toMatchObject([{ dueDate: next, status: 'todo', recurrence, ...(recurrenceInterval ? { recurrenceInterval } : {}) }])
+    expect(store.byId('old')).toMatchObject({ status: 'done', dueDate: '2026-06-01' })
+    await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
+    expect(calls.some(c => c.body._action === 'delete')).toBe(false)
+  })
+
+  it('creates nothing when the completion comes back while the deletion request is on its way', async () => {
+    vi.useFakeTimers()
+    const deleting = Promise.withResolvers<object>()
+    vi.stubGlobal('$fetch', async (url: string, opts?: { body?: Record<string, unknown> }) => {
+      calls.push({ url, body: opts?.body ?? {} })
+      return opts?.body?._action === 'delete' ? deleting.promise : { ok: true, applied: true, writeSeq: 1 }
+    })
+    const store = seedTask({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3 })
+    const pending = usePendingDeletions()
+    store.remove('old')
+    await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
+    expect(pending.entries[0]).toMatchObject({ sending: true })
+    await store.updateStatus('old', 'done')
+    // The deletion can no longer be undone.
+    pending.undo(pending.entries[0]!)
+    expect(createdTasks()).toEqual([])
+    deleting.resolve({ ok: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.all).toEqual([])
+  })
+
+  it('creates nothing when the completion comes back after the deletion went through', async () => {
+    vi.useFakeTimers()
+    const store = seedTask({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3 })
+    store.remove('old')
+    await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
+    expect(store.all).toEqual([])
+    await store.updateStatus('old', 'done')
+    expect(createdTasks()).toEqual([])
+  })
+
   it('creates nothing when the completion of an interval task is undone', async () => {
     const store = seedTask({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3, status: 'done' })
     await store.updateStatus('old', 'todo')
