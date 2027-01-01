@@ -493,6 +493,7 @@
     "speech_error": {
       "mic_denied": "Microphone access is blocked. Allow it in your browser settings or type instead.",
       "mic_unavailable": "Microphone unavailable. You can type instead.",
+      "mic_lost": "The microphone was disconnected and recording stopped. Check microphone access and try again.",
       "nothing_heard": "Didn't hear anything — try again.",
       "transcription_failed": "Couldn't transcribe that. Try again or type it."
     },
