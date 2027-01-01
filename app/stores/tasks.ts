@@ -28,6 +28,23 @@ function nextRecurrenceDate(dueDate: string | undefined, recurrence: string, int
   return localDateKey(d)
 }
 
+/** The next occurrence of a completed recurring task, from the fields its completion saved. */
+function nextOccurrence(task: Task & { recurrence: NonNullable<Task['recurrence']> }) {
+  return {
+    projectId:   task.projectId,
+    title:       task.title,
+    description: task.description,
+    status:     'todo' as const,
+    priority:    task.priority,
+    dueDate:     nextRecurrenceDate(task.dueDate, task.recurrence, task.recurrenceInterval ?? 1),
+    dueTime:     task.dueTime,
+    labels:      task.labels,
+    notifyTimes: task.notifyTimes,
+    recurrence:  task.recurrence,
+    recurrenceInterval: task.recurrenceInterval,
+  }
+}
+
 export const useTasksStore = defineStore('tasks', {
   state: () => ({
     /** Everything loaded, including tasks waiting to be deleted. Screens read `items`. */
@@ -150,25 +167,31 @@ export const useTasksStore = defineStore('tasks', {
         updatedAt: new Date().toISOString(),
       }
       this.all[idx] = task
-      // Completing a recurring task → spawn next occurrence from the saved fields,
-      // unless the task was deleted while the request was on its way.
-      const deleted = usePendingDeletions().hidden.has(`task:${id}`)
-      if (previousStatus !== 'done' && task.status === 'done' && task.recurrence && !deleted) {
-        await this.add({
-          projectId:  task.projectId,
-          title:      task.title,
-          description: task.description,
-          status:     'todo',
-          priority:   task.priority,
-          dueDate:    nextRecurrenceDate(task.dueDate, task.recurrence, task.recurrenceInterval ?? 1),
-          dueTime:    task.dueTime,
-          labels:     task.labels,
-          notifyTimes: task.notifyTimes,
-          recurrence: task.recurrence,
-          recurrenceInterval: task.recurrenceInterval,
-        })
+      // Completing a recurring task → spawn next occurrence from the saved fields
+      if (previousStatus !== 'done' && task.status === 'done' && task.recurrence) {
+        const deletion = usePendingDeletions().entries.find(e => e.kind === 'task' && e.id === id)
+        // Deleted while the request was on its way: nothing is spawned unless the deletion is undone.
+        if (!deletion) await this.add(nextOccurrence(task))
+        else if (!deletion.sending) this.spawnWhenRestored(id)
       }
       return true
+    },
+
+    /**
+     * The task was deleted while its completion was on its way. The next
+     * occurrence waits for the deletion to be undone and is dropped as soon
+     * as the deletion goes out.
+     */
+    spawnWhenRestored(id: string) {
+      const pending = usePendingDeletions()
+      const stop = pending.$subscribe(() => {
+        const entry = pending.entries.find(e => e.kind === 'task' && e.id === id)
+        // Still waiting to be undone.
+        if (entry && !entry.sending) return
+        stop()
+        const task = this.all.find(t => t.id === id)
+        if (!entry && task?.status === 'done' && task.recurrence) void this.add(nextOccurrence(task))
+      }, { detached: true, flush: 'sync' })
     },
 
     async updateStatus(id: string, status: TaskStatus): Promise<boolean | 'stale'> {
