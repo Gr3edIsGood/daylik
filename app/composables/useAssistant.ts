@@ -182,7 +182,13 @@ function withUpdated(pending: PendingWrite, fields: string[], lost: LostCreate |
 }
 
 /** The turn currently waiting for the server, so it can be cancelled cleanly. */
-interface Inflight { controller: AbortController; before: Snapshot; input: string }
+interface Inflight {
+  controller: AbortController
+  before:     Snapshot
+  input:      string
+  /** The reply is in the conversation; only work that follows it (loading accounts) is still pending. */
+  done?:      boolean
+}
 let inflight: Inflight | null = null
 /** Message keys only need to be unique within this conversation (crypto.randomUUID needs HTTPS). */
 let messageSeq = 0
@@ -400,10 +406,12 @@ function persist() {
       if (storage.getItem(key)) storage.removeItem(key)
       return
     }
-    // A turn in flight: persist what the server has seen so far, stage the
-    // unsent text back into the composer and mark the turn as interrupted.
-    const steady = inflight
-      ? { messages: inflight.before.messages, draft: inflight.before.draft, selected: inflight.before.selected }
+    // A turn still waiting for its reply: persist what the server has seen so far, stage the
+    // unsent text back into the composer and mark the turn as interrupted. A turn whose reply
+    // is in has nothing to stage: a record written while it loads the accounts holds the draft.
+    const live = inflight && !inflight.done ? inflight : null
+    const steady = live
+      ? { messages: live.before.messages, draft: live.before.draft, selected: live.before.selected }
       // JSON.stringify reads through Vue proxies; structuredClone would throw on nested reactive arrays.
       : { messages: messages.value, draft: draft.value, selected: [...selected.value] }
     storage.setItem(key, JSON.stringify({
@@ -418,9 +426,9 @@ function persist() {
       saved:    saved.value,
       unconfirmed: [...unconfirmed.value],
       keys:     [...writeKeys.value],
-      composer: inflight ? mergeIntoComposer(composer.value, inflight.input) : composer.value,
+      composer: live ? mergeIntoComposer(composer.value, live.input) : composer.value,
       // Kept until the user acts, so a second reload still shows why the text is back.
-      interrupted: !!inflight || error.value === 'voice.error_interrupted',
+      interrupted: !!live || error.value === 'voice.error_interrupted',
     } satisfies StoredConversation))
   }
   catch { /* quota or serialization failure — keep the in-memory copy */ }
@@ -536,7 +544,7 @@ export function useAssistant() {
     const input = text.trim().slice(0, ASSISTANT_LIMITS.maxInputChars)
     if (!input || phase.value !== 'idle') return false
 
-    const turn = { controller: new AbortController(), before: snapshot(), input }
+    const turn: Inflight = { controller: new AbortController(), before: snapshot(), input }
     inflight = turn
     let unloading = false
     error.value = null
@@ -610,6 +618,9 @@ export function useAssistant() {
       writeKeys.value = keys
       draft.value = res.draft
       messages.value = [...messages.value, { id: `m${++messageSeq}`, role: 'assistant', content: res.reply, question: res.needsAnswer }]
+      // The exchange is over; a money card only makes the turn wait for the accounts. What is
+      // saved from here on is this conversation, not a request the page left unanswered.
+      turn.done = true
       if (trialAvailable.value) void refreshPlus()
       if (res.draft.some(a => a.type === 'add_transaction')) await financeStore.hydrate().catch(() => {})
       return true

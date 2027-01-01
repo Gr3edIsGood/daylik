@@ -429,3 +429,69 @@ describe('a saved object the user deletes', () => {
     expect(count('note')).toBe(1)
   })
 })
+
+describe('a draft with a money card', () => {
+  const RECORD = 'daylik:assistant:v1:u1'
+  const record = () => JSON.parse(storage.get(RECORD)!) as {
+    draft:       Array<{ id: string; type: string }>
+    keys:        Array<[string, { key?: string }]>
+    composer:    string
+    interrupted: boolean
+  }
+  it('stays in the saved record with its key while the accounts load, and a reload brings it back', async () => {
+    const finance = (await import('../app/stores/finance')).useFinanceStore()
+    const accounts = Promise.withResolvers<void>()
+    const loading = Promise.withResolvers<void>()
+    vi.spyOn(finance, 'hydrate').mockImplementation(() => { loading.resolve(); return accounts.promise })
+
+    const turn = chat.send(SAY.expense)
+    await loading.promise // the reply is in the draft; the accounts are not back
+    await vue.nextTick() // the watcher has written the record
+    const during = record()
+    accounts.resolve()
+    expect(await turn).toBe(true)
+    const after = record()
+
+    expect(during.draft).toEqual([expect.objectContaining({ id: 'm1', type: 'add_transaction' })])
+    expect(during.keys).toEqual([['m1', { key: expect.any(String) }]])
+    expect(during.interrupted).toBe(false)
+    expect(during.composer).toBe('')
+    // The accounts are back: nothing rewrites the record into an older state.
+    expect(after.draft).toEqual(during.draft)
+    expect(after.keys).toEqual(during.keys)
+    expect(after.interrupted).toBe(false)
+
+    const reopened = (await boot(new Map(storage))).chat
+    expect(reopened.draft.value.map(a => a.id)).toEqual(['m1'])
+    expect(reopened.error.value).toBeNull()
+    expect(reopened.composer.value).toBe('')
+    expect(reopened.selectedCount.value).toBe(1)
+
+    expect(await chat.apply()).toBe(true)
+    expect(await reopened.apply()).toBe(true)
+    expect(count('expense')).toBe(1)
+  })
+
+  it('a request that never finishes is still saved as interrupted, and the reload returns the text', async () => {
+    const reply = Promise.withResolvers<string>()
+    const asked = Promise.withResolvers<void>()
+    model = (() => { asked.resolve(); return reply.promise }) as unknown as Model
+
+    const turn = chat.send(SAY.expense)
+    await asked.promise // the request is out and unanswered
+    await vue.nextTick() // the watcher has written the record
+    const during = record()
+    expect(during.interrupted).toBe(true)
+    expect(during.draft).toEqual([])
+    expect(during.composer).toBe(SAY.expense)
+
+    const reopened = (await boot(new Map(storage))).chat
+    expect(reopened.draft.value).toEqual([])
+    expect(reopened.composer.value).toBe(SAY.expense)
+    expect(reopened.error.value).toBe('voice.error_interrupted')
+    expect(count('expense')).toBe(0)
+
+    reply.resolve(JSON.stringify({ reply: 'Подготовил черновик.', needsAnswer: false, actions: [RAW.expense] }))
+    expect(await turn).toBe(true)
+  })
+})
