@@ -175,6 +175,33 @@ describe('updateStatus — next occurrence of a recurring task', () => {
     expect(store.all).toEqual([])
   })
 
+  it('creates the next occurrence when the deletion request is rejected and the task is still there', async () => {
+    vi.useFakeTimers()
+    const answer = Promise.withResolvers<object>()
+    const saved: Task = {
+      id: 'old', projectId: 'p', title: 'Оплатить аренду', status: 'done', priority: 'medium', labels: [],
+      dueDate: '2026-06-01', dueTime: '09:00', recurrence: 'daily', recurrenceInterval: 3, createdAt: '', updatedAt: '',
+    }
+    vi.stubGlobal('$fetch', async (url: string, opts?: { body?: Record<string, unknown> }) => {
+      // The list after the failed deletion: the server still has the task.
+      if (!opts?.body) return [saved]
+      calls.push({ url, body: opts.body })
+      if (opts.body._action === 'update') return answer.promise
+      if (opts.body._action === 'delete') throw new Error('offline')
+      return {}
+    })
+    const store = seedTask({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3 })
+    const pending = usePendingDeletions()
+    const completing = store.updateStatus('old', 'done')
+    store.remove('old')
+    answer.resolve({ ok: true, applied: true, writeSeq: 1 })
+    await completing
+    await vi.advanceTimersByTimeAsync(UNDO_LIMIT_MS)
+    expect(pending.notices).toMatchObject([{ kind: 'error', message: 'undo.delete_failed' }])
+    expect(createdTasks()).toMatchObject([{ dueDate: '2026-06-04', recurrence: 'daily', recurrenceInterval: 3 }])
+    expect(store.byId('old')).toMatchObject({ status: 'done', dueDate: '2026-06-01' })
+  })
+
   it('creates nothing when the completion comes back after the deletion went through', async () => {
     vi.useFakeTimers()
     const store = seedTask({ dueDate: '2026-06-01', recurrence: 'daily', recurrenceInterval: 3 })

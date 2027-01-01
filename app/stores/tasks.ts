@@ -170,27 +170,26 @@ export const useTasksStore = defineStore('tasks', {
       // Completing a recurring task → spawn next occurrence from the saved fields
       if (previousStatus !== 'done' && task.status === 'done' && task.recurrence) {
         const deletion = usePendingDeletions().entries.find(e => e.kind === 'task' && e.id === id)
-        // Deleted while the request was on its way: nothing is spawned unless the deletion is undone.
+        // Deleted while the request was on its way: nothing is spawned unless the task stays.
         if (!deletion) await this.add(nextOccurrence(task, task.recurrence))
-        else if (!deletion.sending) this.spawnWhenRestored(id)
+        else this.spawnWhenRestored(id)
       }
       return true
     },
 
     /**
      * The task was deleted while its completion was on its way. The next
-     * occurrence waits for the deletion to be undone and is dropped as soon
-     * as the deletion goes out.
+     * occurrence waits for the deletion to be decided: it is created if the
+     * task stays (the deletion was undone or its request failed) and dropped
+     * once the task is gone.
      */
     spawnWhenRestored(id: string) {
       const pending = usePendingDeletions()
       const stop = pending.$subscribe(() => {
-        const entry = pending.entries.find(e => e.kind === 'task' && e.id === id)
-        // Still waiting to be undone.
-        if (entry && !entry.sending) return
+        if (pending.entries.some(e => e.kind === 'task' && e.id === id)) return
         stop()
         const task = this.all.find(t => t.id === id)
-        if (!entry && task?.status === 'done' && task.recurrence) void this.add(nextOccurrence(task, task.recurrence))
+        if (task?.status === 'done' && task.recurrence) void this.add(nextOccurrence(task, task.recurrence))
       }, { detached: true, flush: 'sync' })
     },
 
