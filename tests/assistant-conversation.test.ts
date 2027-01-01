@@ -91,6 +91,7 @@ vi.mock('../app/stores/tasks', () => ({
       return res
     },
     byId: (id: string) => counters.taskById?.(id),
+    keep: () => {},
   }),
 }))
 vi.mock('../app/stores/routines', () => ({ useRoutinesStore: () => ({}) }))

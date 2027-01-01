@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {
   PLUS_API, type AccountDataCollection, type PlusState, type BackupCreateResponse, type BackupInfo, type BackupListResponse,
-  type BackupRestoreRequest, type BackupRestoreResponse, type BackupSummaryResponse,
+  type BackupSummaryResponse,
 } from '#shared/plus'
+import { backupPath, restoreBackup } from '~/lib/backups'
 
 const props = defineProps<{ state: PlusState }>()
 /** New backups need a started trial or a subscription; existing ones stay restorable. */
@@ -28,10 +29,6 @@ const ERRORS: Record<string, string> = {
   backup_not_found: 'plus.backup_error.not_found',
   backup_restore_conflict: 'plus.backup_error.conflict',
   backups_unavailable: 'plus.backup_error.unavailable',
-}
-
-function backupPath(path: string, id: string) {
-  return path.replace(':id', encodeURIComponent(id))
 }
 
 function size(bytes: number) {
@@ -99,10 +96,7 @@ async function restore() {
   busy.value = true
   error.value = ''
   try {
-    const { safetyBackup } = await $fetch<BackupRestoreResponse>(backupPath(PLUS_API.restoreBackup.path, target.id), {
-      method: PLUS_API.restoreBackup.method,
-      body: { confirm: true } satisfies BackupRestoreRequest,
-    })
+    const { safetyBackup } = await restoreBackup(target.id)
     backups.value = [safetyBackup, ...backups.value.filter(b => b.id !== safetyBackup.id)]
     summary.value = null
     notice.value = 'plus.restored'

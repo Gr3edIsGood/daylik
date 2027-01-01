@@ -70,12 +70,27 @@ export const useTasksStore = defineStore('tasks', {
       this.loaded = true
     },
 
+    /**
+     * A write to a task waiting to be deleted, on its own or with its project,
+     * cancels the deletion. Call it before reading the task through the
+     * getters: they do not show a hidden one.
+     */
+    keep(id: string) {
+      const pending = usePendingDeletions()
+      pending.cancel('task', id)
+      const task = this.all.find(t => t.id === id)
+      if (task) pending.cancel('project', task.projectId)
+    },
+
     /** `idempotencyKey`: a retry with the same key returns the task created first. */
     async add(data: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>, options: { idempotencyKey?: string } = {}): Promise<Task> {
       const task = await $fetch<Task>('/api/db/tasks', { method: 'POST', body: { ...data, ...options } })
       // A keyed retry can return a task this list already holds.
       const index = this.all.findIndex(t => t.id === task.id)
-      if (index >= 0) this.all[index] = task
+      if (index >= 0) {
+        this.all[index] = task
+        this.keep(task.id)
+      }
       else this.all.push(task)
       return task
     },
@@ -94,11 +109,8 @@ export const useTasksStore = defineStore('tasks', {
      * the server instead of being overwritten by this edit.
      */
     async update(id: string, data: Partial<Omit<Task, 'id' | 'createdAt'>>, options: { idempotencyKey?: string; writeSeq?: number } = {}): Promise<boolean | 'stale'> {
-      const previous = this.all.find((t) => t.id === id)
-      const previousStatus = previous?.status
-      const pending = usePendingDeletions()
-      pending.cancel('task', id)
-      if (previous) pending.cancel('project', previous.projectId)
+      const previousStatus = this.all.find((t) => t.id === id)?.status
+      this.keep(id)
       const controller = new AbortController()
       updateControllers.get(id)?.abort()
       updateControllers.set(id, controller)
