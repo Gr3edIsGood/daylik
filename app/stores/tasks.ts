@@ -29,18 +29,18 @@ function nextRecurrenceDate(dueDate: string | undefined, recurrence: string, int
 }
 
 /** The next occurrence of a completed recurring task, from the fields its completion saved. */
-function nextOccurrence(task: Task & { recurrence: NonNullable<Task['recurrence']> }) {
+function nextOccurrence(task: Task, recurrence: NonNullable<Task['recurrence']>) {
   return {
     projectId:   task.projectId,
     title:       task.title,
     description: task.description,
     status:     'todo' as const,
     priority:    task.priority,
-    dueDate:     nextRecurrenceDate(task.dueDate, task.recurrence, task.recurrenceInterval ?? 1),
+    dueDate:     nextRecurrenceDate(task.dueDate, recurrence, task.recurrenceInterval ?? 1),
     dueTime:     task.dueTime,
     labels:      task.labels,
     notifyTimes: task.notifyTimes,
-    recurrence:  task.recurrence,
+    recurrence,
     recurrenceInterval: task.recurrenceInterval,
   }
 }
@@ -171,7 +171,7 @@ export const useTasksStore = defineStore('tasks', {
       if (previousStatus !== 'done' && task.status === 'done' && task.recurrence) {
         const deletion = usePendingDeletions().entries.find(e => e.kind === 'task' && e.id === id)
         // Deleted while the request was on its way: nothing is spawned unless the deletion is undone.
-        if (!deletion) await this.add(nextOccurrence(task))
+        if (!deletion) await this.add(nextOccurrence(task, task.recurrence))
         else if (!deletion.sending) this.spawnWhenRestored(id)
       }
       return true
@@ -190,7 +190,7 @@ export const useTasksStore = defineStore('tasks', {
         if (entry && !entry.sending) return
         stop()
         const task = this.all.find(t => t.id === id)
-        if (!entry && task?.status === 'done' && task.recurrence) void this.add(nextOccurrence(task))
+        if (!entry && task?.status === 'done' && task.recurrence) void this.add(nextOccurrence(task, task.recurrence))
       }, { detached: true, flush: 'sync' })
     },
 
