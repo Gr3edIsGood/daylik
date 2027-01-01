@@ -1,5 +1,5 @@
 import { ASSISTANT_LIMITS } from '#shared/assistant'
-import { startAsrRecording, type AsrRecording } from '~/lib/speechRecognizer'
+import { asrModelState, checkAsrModel, startAsrRecording, type AsrRecording } from '~/lib/speechRecognizer'
 import { useContactsStore } from '~/stores/contacts'
 import { useProjectsStore } from '~/stores/projects'
 
@@ -9,18 +9,20 @@ import { useProjectsStore } from '~/stores/projects'
  * Audio never leaves the device: the microphone feeds raw PCM to the
  * recognizer while the user speaks, and only the text comes back. Press to
  * start, press to stop; `record()` resolves with the transcript. Recording
- * auto-stops at ASSISTANT_LIMITS.maxRecordingSec. The recognizer's model must
- * be on the device first (see ~/lib/speechRecognizer).
+ * auto-stops at ASSISTANT_LIMITS.maxRecordingSec. Without the recognizer's model
+ * on the device (see ~/lib/speechRecognizer) it rejects with 'model_not_ready'
+ * before touching the microphone.
  *
  *   const speech = useSpeech()
  *   const text = await speech.record()   // stop() → finish recognition → resolve
  *   speech.cancel()                      // rejects with SpeechError('cancelled')
  */
 
-export type SpeechErrorCode = 'cancelled' | 'mic_denied' | 'mic_unavailable' | 'nothing_heard' | 'transcription_failed'
+export type SpeechErrorCode = 'cancelled' | 'model_not_ready' | 'mic_denied' | 'mic_unavailable' | 'mic_lost' | 'nothing_heard' | 'transcription_failed'
 
 export class SpeechError extends Error {
-  constructor(public readonly code: SpeechErrorCode) {
+  /** `heard`: what was recognized before the microphone went away ('mic_lost'). */
+  constructor(public readonly code: SpeechErrorCode, public readonly heard = '') {
     super(code)
   }
 }
@@ -50,65 +52,95 @@ export function useSpeech() {
   const recognizing = ref(false)
   const seconds = ref(0)
 
-  let stream: MediaStream | null = null
-  let audio: AudioContext | null = null
-  let ticker: ReturnType<typeof setInterval> | null = null
-  /** Ends the recording phase of the pending record(). */
+  /**
+   * The pending record(), from the press to the transcript; aborted by cancel().
+   * There is never a second one: each opens its own microphone and releases it.
+   */
+  let session: AbortController | null = null
+  /** Ends the recording phase of the session. */
   let finishRecording: (() => void) | null = null
-  let cancelRecognition: (() => void) | null = null
-  let cancelled = false
-
-  function release() {
-    clearInterval(ticker ?? undefined)
-    ticker = null
-    stream?.getTracks().forEach(t => t.stop())
-    stream = null
-    audio?.close().catch(() => {})
-    audio = null
-    recording.value = false
-  }
 
   async function record(): Promise<string> {
     if (!isSupported) throw new SpeechError('mic_unavailable')
-    if (finishRecording || cancelRecognition) throw new SpeechError('cancelled')
-    cancelled = false
-
+    if (session) throw new SpeechError('cancelled')
+    const { signal } = session = new AbortController()
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      // Cancelling doesn't wait for the permission prompt or the recognizer: capture() cleans up when they answer.
+      return await new Promise<string>((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new SpeechError('cancelled')))
+        capture(signal).then(resolve, reject)
+      })
     }
-    catch (err) {
-      release()
-      throw new SpeechError(err instanceof DOMException && err.name === 'NotAllowedError' ? 'mic_denied' : 'mic_unavailable')
+    finally {
+      session = null
+      finishRecording = null
+      recording.value = false
+      recognizing.value = false
     }
-    if (cancelled) { release(); throw new SpeechError('cancelled') }
+  }
 
-    let recognition: AsrRecording
+  /** Once aborted, record() has already rejected: only what this call opened may be touched. */
+  async function capture(signal: AbortSignal): Promise<string> {
+    await checkAsrModel()
+    signal.throwIfAborted()
+    if (asrModelState.value !== 'ready') throw new SpeechError('model_not_ready')
+
+    const stream = await navigator.mediaDevices
+      .getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      .catch((err) => {
+        throw new SpeechError(err instanceof DOMException && err.name === 'NotAllowedError' ? 'mic_denied' : 'mic_unavailable')
+      })
+    let audio: AudioContext | null = null
+    let recognition: AsrRecording | null = null
+    let ticker: ReturnType<typeof setInterval> | undefined
+    let lost = false
+
+    function release() {
+      clearInterval(ticker)
+      stream.getTracks().forEach(t => t.stop())
+      audio?.close().catch(() => {})
+      audio = null
+    }
+    function abandon() {
+      release()
+      recognition?.cancel()
+    }
+    if (signal.aborted) release()
+    signal.throwIfAborted()
+    signal.addEventListener('abort', abandon)
+
+    // Not Promise.withResolvers: it needs Safari 17.4, and everything else here works from 16.4.
+    const stopped = new Promise<void>((resolve) => {
+      finishRecording = resolve
+      // Permission revoked or the device unplugged; our own stop() doesn't fire this.
+      stream.getTracks().forEach(t => t.addEventListener('ended', () => { lost = true; resolve() }))
+    })
+
     try {
       // The device's own rate: a 16 kHz context on a 48 kHz microphone records silence on some setups.
-      audio = new AudioContext()
-      await audio.audioWorklet.addModule('/pcm-worklet.js')
-      const capture = new AudioWorkletNode(audio, 'pcm-capture')
-      recognition = startAsrRecording({
+      const context = audio = new AudioContext()
+      await context.audioWorklet.addModule('/pcm-worklet.js')
+      signal.throwIfAborted()
+      const node = new AudioWorkletNode(context, 'pcm-capture')
+      const input = recognition = startAsrRecording({
         lang:       locale.value === 'en' ? 'en' : 'ru',
         hints:      {
           primary:   joinNames(projects.items.map(p => p.name).filter(n => n !== 'Inbox')),
           secondary: joinNames(contacts.items.map(c => c.name)),
         },
-        sampleRate: audio.sampleRate,
+        sampleRate: context.sampleRate,
       })
-      capture.port.onmessage = (e: MessageEvent<Float32Array>) => recognition.push(e.data)
+      node.port.onmessage = (e: MessageEvent<Float32Array>) => input.push(e.data)
       // Connected through to the output (silent) so every browser keeps pulling the capture node.
-      audio.createMediaStreamSource(stream).connect(capture).connect(audio.destination)
-      if (audio.state === 'suspended') await audio.resume()
+      context.createMediaStreamSource(stream).connect(node).connect(context.destination)
+      if (context.state === 'suspended') await context.resume()
+      signal.throwIfAborted()
     }
     catch {
-      release()
+      abandon()
       throw new SpeechError('mic_unavailable')
     }
-    cancelRecognition = recognition.cancel
 
-    // Not Promise.withResolvers: it needs Safari 17.4, and everything else here works from 16.4.
-    const stopped = new Promise<void>((resolve) => { finishRecording = resolve })
     recording.value = true
     seconds.value = 0
     ticker = setInterval(() => {
@@ -117,35 +149,28 @@ export function useSpeech() {
     }, 1000)
 
     await stopped
-    finishRecording = null
+    signal.throwIfAborted()
     release()
 
+    recording.value = false
     recognizing.value = true
-    try {
-      if (cancelled) throw new SpeechError('cancelled')
-      const text = (await recognition.finish().catch(() => {
-        throw new SpeechError(cancelled ? 'cancelled' : 'transcription_failed')
-      })).trim()
-      if (!text) throw new SpeechError('nothing_heard')
-      return text
-    }
-    finally {
-      cancelRecognition = null
-      recognizing.value = false
-    }
+    const text = (await recognition.finish().catch(() => {
+      throw new SpeechError(lost ? 'mic_lost' : 'transcription_failed')
+    })).trim()
+    if (lost) throw new SpeechError('mic_lost', text)
+    if (!text) throw new SpeechError('nothing_heard')
+    return text
   }
 
-  /** Finish recording; the pending record() continues to recognition. */
+  /** Finish recording; the pending record() continues to recognition. While the microphone is still opening, same as cancel(). */
   function stop() {
-    finishRecording?.()
+    if (recording.value) finishRecording?.()
+    else if (!recognizing.value) cancel()
   }
 
-  /** Abort recording or recognition; the pending record() rejects with 'cancelled'. */
+  /** Abort at any point; the pending record() rejects with 'cancelled'. */
   function cancel() {
-    cancelled = true
-    cancelRecognition?.()
-    if (finishRecording) finishRecording()
-    else release()
+    session?.abort()
   }
 
   onBeforeUnmount(cancel)

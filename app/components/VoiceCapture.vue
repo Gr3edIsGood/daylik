@@ -36,7 +36,7 @@ const composer = assistant.composer
 const composerRef = ref<{ $el: HTMLTextAreaElement } | null>(null)
 const scroller = ref<HTMLElement | null>(null)
 
-/** A record() call is pending: opening the mic, recording, then transcribing. */
+/** A record() call is pending: checking the model, opening the mic, recording, then transcribing. */
 const listening = ref(false)
 /** The browser is still opening the microphone (it may be asking for permission). */
 const starting = computed(() => listening.value && !recording.value && !transcribing.value)
@@ -153,12 +153,6 @@ if (speech.isSupported) onMounted(checkAsrModel)
 
 async function startRecording() {
   if (busy.value) return
-  await checkAsrModel()
-  if (asrModelState.value !== 'ready') {
-    modelOffer.value = true
-    return
-  }
-  modelOffer.value = false
   stopSpeaking()
   speechError.value = null
   error.value = null
@@ -169,12 +163,15 @@ async function startRecording() {
   }
   catch (e) {
     const code = e instanceof SpeechError ? e.code : 'transcription_failed'
-    if (code !== 'cancelled') speechError.value = code
+    modelOffer.value = code === 'model_not_ready'
+    if (code !== 'cancelled' && code !== 'model_not_ready') speechError.value = code
+    if (e instanceof SpeechError && e.heard) restoreToComposer(e.heard)
     return
   }
   finally {
     listening.value = false
   }
+  modelOffer.value = false
   restoreToComposer(transcript)
 }
 
@@ -471,8 +468,8 @@ onBeforeUnmount(() => {
           {{ t('voice.trial_hint', { days: PLUS_LIMITS.trialMs / 86_400_000 }) }}
         </p>
 
-        <!-- Composer -->
-        <form v-if="!listening" class="flex items-end gap-2" @submit.prevent="submit()">
+        <!-- Composer. Stays until the recording starts: otherwise Cancel moves under the finger, and a double press cancels. -->
+        <form v-if="!listening || starting" class="flex items-end gap-2" @submit.prevent="submit()">
           <UiTextarea
             ref="composerRef"
             v-model="composer"
