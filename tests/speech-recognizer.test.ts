@@ -85,9 +85,27 @@ describe('downloading the model', () => {
     expect(persist).toHaveBeenCalledTimes(1)
     expect(worker().received).toEqual([{ type: 'download' }])
 
-    worker().reply({ type: 'loaded', saved: false })
+    worker().reply({ type: 'loaded', saved: false, olderBytes: 0 })
     expect(speech.asrModelState.value).toBe('ready')
     expect(speech.asrModelSaved.value).toBe(false)
+  })
+
+  it('replaces the older model only when asked, and is done even if the recognizer crashes', async () => {
+    const speech = await load()
+    speech.downloadAsrModel()
+    worker().reply({ type: 'loaded', saved: false, olderBytes: 36 })
+    expect([speech.asrModelSaved.value, speech.asrOlderBytes.value]).toEqual([false, 36])
+    expect(worker().received).toEqual([{ type: 'download' }])
+
+    speech.replaceOlderAsrModel()
+    expect(worker().received.at(-1)).toEqual({ type: 'replace_older' })
+    expect(speech.asrReplacing.value).toBe(true)
+    worker().reply({ type: 'loaded', saved: true, olderBytes: 0 })
+    expect([speech.asrModelSaved.value, speech.asrOlderBytes.value, speech.asrReplacing.value]).toEqual([true, 0, false])
+
+    speech.replaceOlderAsrModel()
+    worker().dispatchEvent(new Event('error'))
+    expect(speech.asrReplacing.value).toBe(false)
   })
 
   it('offers the download again when the browser evicted the model', async () => {

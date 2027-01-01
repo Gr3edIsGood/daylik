@@ -2,7 +2,7 @@
 // Copyright (C) 2026 the Daylik authors
 // Daylik speech recognizer — a separate program from the Daylik app, see README.md.
 import { ASR_SAMPLE_RATE, AsrEngine, type AsrTranscription } from './engine'
-import { loadFiles, missingBytes, packageBytes } from './files'
+import { loadFiles, missingBytes, packageBytes, replaceOlder } from './files'
 import type { FromRecognizer, ToRecognizer } from './protocol'
 import { Resampler } from './resampler'
 
@@ -31,7 +31,7 @@ async function loadEngine(download: boolean): Promise<AsrEngine | null> {
     }
     reason = 'engine'
     engine = await AsrEngine.create(files.wasm, files.model, files.vad)
-    reply({ type: 'loaded', saved: files.saved })
+    reply({ type: 'loaded', saved: files.saved, olderBytes: files.olderBytes })
     return engine
   }
   catch (err) {
@@ -52,6 +52,10 @@ async function handle(message: ToRecognizer) {
   }
   if (message.type === 'load' || message.type === 'download') {
     await loadEngine(message.type === 'download')
+    return
+  }
+  if (message.type === 'replace_older') {
+    reply({ type: 'loaded', ...await replaceOlder() })
     return
   }
   if (message.type === 'start') {

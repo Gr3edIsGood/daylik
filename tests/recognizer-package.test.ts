@@ -82,6 +82,7 @@ async function startWorker(version: 'v1' | 'v2' = 'v1') {
     status: () => ask({ type: 'status' }, ['status']),
     load: () => ask({ type: 'load' }, ['loaded', 'load_failed', 'status']),
     download: () => ask({ type: 'download' }, ['loaded', 'load_failed']),
+    replaceOlder: () => ask({ type: 'replace_older' }, ['loaded']),
   }
 }
 
@@ -105,7 +106,8 @@ beforeEach(() => {
   createEngine.mockReset().mockResolvedValue({})
   vi.stubGlobal('caches', caches)
   vi.stubGlobal('fetch', browserFetch)
-  vi.stubGlobal('navigator', { locks, storage: { estimate: async () => ({ quota: caches.quota, usage: caches.usage() }) } })
+  // As in Chrome: the reported quota is not the real one.
+  vi.stubGlobal('navigator', { locks, storage: { estimate: async () => ({ quota: caches.usage() + 10 * 2 ** 30, usage: caches.usage() }) } })
   vi.spyOn(WebAssembly, 'validate').mockReturnValue(true)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -129,7 +131,7 @@ describe('a new installation', () => {
 
   it('says the model is not saved when the browser refuses, and leaves nothing behind', async () => {
     caches.quota = 500
-    expect(await (await startWorker()).download()).toEqual({ type: 'loaded', saved: false })
+    expect(await (await startWorker()).download()).toEqual({ type: 'loaded', saved: false, olderBytes: 0 })
     expect(caches.usage()).toBe(0)
   })
 
@@ -140,7 +142,7 @@ describe('a new installation', () => {
     expect(caches.usage()).toBe(0)
 
     broken.clear()
-    expect(await worker.download()).toEqual({ type: 'loaded', saved: true })
+    expect(await worker.download()).toMatchObject({ type: 'loaded', saved: true })
   })
 
   it('downloads once when two windows ask at the same time', async () => {
@@ -175,7 +177,7 @@ describe('a model from an earlier release', () => {
   it('takes the copy left in the HTTP cache instead of downloading', async () => {
     await storeEarlierPackage('v1', MODEL)
     httpCache.set(`/asr/v1/${MODEL}`, V1.model.data)
-    expect(await (await startWorker()).download()).toEqual({ type: 'loaded', saved: true })
+    expect(await (await startWorker()).download()).toMatchObject({ type: 'loaded', saved: true })
     expect(network).toEqual([])
   })
 
@@ -190,7 +192,7 @@ describe('a model from an earlier release', () => {
     createEngine.mockRejectedValueOnce(new Error('out of memory'))
     const worker = await startWorker()
     expect(await worker.load()).toEqual({ type: 'load_failed', reason: 'engine' })
-    expect(await worker.load()).toEqual({ type: 'loaded', saved: true })
+    expect(await worker.load()).toMatchObject({ type: 'loaded', saved: true })
     expect(network).toEqual([])
   })
 })
@@ -204,7 +206,7 @@ describe('a release with a new package version', () => {
     expect(await worker.load()).toMatchObject({ type: 'status', cached: false })
     expect(network).toEqual([])
 
-    expect(await worker.download()).toEqual({ type: 'loaded', saved: true })
+    expect(await worker.download()).toEqual({ type: 'loaded', saved: true, olderBytes: 0 })
     expect(network).toEqual([MODEL])
     expect(await caches.keys()).toEqual(['daylik-asr-v2'])
     expect(caches.paths('daylik-asr-v2')).toEqual(packagePaths('v2'))
@@ -217,18 +219,55 @@ describe('a release with a new package version', () => {
     expect(await (await startWorker('v1')).status()).toMatchObject({ cached: true })
   })
 
-  it('gives up the old package when only one fits', async () => {
-    caches.quota = fullSize(V2) + 100
-    expect(await (await startWorker('v2')).download()).toEqual({ type: 'loaded', saved: true })
-    expect(await caches.keys()).toEqual(['daylik-asr-v2'])
-  })
-
-  it('keeps the old package when giving it up would not help', async () => {
-    caches.quota = caches.usage()
-    vi.stubGlobal('navigator', { locks, storage: { estimate: async () => ({ quota: 500, usage: caches.usage() }) } })
-    expect(await (await startWorker('v2')).download()).toEqual({ type: 'loaded', saved: false })
+  it.each([
+    ['even one package no longer fits', () => 500],
+    ['only one package fits', () => fullSize(V2) + 100],
+  ])('keeps the old package when the new one could not be saved: %s', async (_case, quota) => {
+    caches.quota = quota()
+    const reply = await (await startWorker('v2')).download()
     expect(await caches.keys()).toEqual(['daylik-asr-v1'])
     expect(caches.paths('daylik-asr-v1')).toEqual(packagePaths('v1'))
+    expect(reply).toEqual({ type: 'loaded', saved: false, olderBytes: fullSize(V1) })
+    expect(await (await startWorker('v1')).status()).toMatchObject({ cached: true })
+  })
+
+  it('gives up the old package on request and saves the new one without another download', async () => {
+    caches.quota = fullSize(V2) + 100
+    const worker = await startWorker('v2')
+    await worker.download()
+    expect(await worker.replaceOlder()).toEqual({ type: 'loaded', saved: true, olderBytes: 0 })
+    expect(network).toEqual([MODEL])
+    expect(await caches.keys()).toEqual(['daylik-asr-v2'])
+    expect(await (await startWorker('v2')).status()).toMatchObject({ cached: true })
+  })
+
+  it('still says the model is not saved when giving up the old package was not enough', async () => {
+    caches.quota = 500
+    const worker = await startWorker('v2')
+    await worker.download()
+    expect(await worker.replaceOlder()).toEqual({ type: 'loaded', saved: false, olderBytes: 0 })
+    expect(caches.usage()).toBe(0)
+  })
+
+  it('does not offer to give up the old package when space is not the problem', async () => {
+    const open = caches.open.bind(caches)
+    vi.spyOn(caches, 'open').mockImplementation(async (name) => {
+      const cache = await open(name)
+      return name === 'daylik-asr-v2' ? { ...cache, put: async () => { throw new DOMException('disk error', 'UnknownError') } } : cache
+    })
+    expect(await (await startWorker('v2')).download()).toEqual({ type: 'loaded', saved: false, olderBytes: 0 })
+    expect(await caches.keys()).toEqual(['daylik-asr-v1'])
+  })
+
+  it('keeps the old package when the saved copy of the new one reads back damaged', async () => {
+    const open = caches.open.bind(caches)
+    vi.spyOn(caches, 'open').mockImplementation(async (name) => {
+      const cache = await open(name)
+      if (name !== 'daylik-asr-v2') return cache
+      return { ...cache, put: async (key, response) => cache.put(key, new Response(new Uint8Array((await response.arrayBuffer()).byteLength))) }
+    })
+    expect(await (await startWorker('v2')).download()).toMatchObject({ type: 'loaded', saved: false })
+    expect(await caches.keys()).toEqual(['daylik-asr-v1'])
   })
 
   it('survives a window still open on the earlier release', async () => {

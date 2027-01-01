@@ -4,6 +4,7 @@
  * never reloads the window — see composables/usePwa.ts for what an update does.
  */
 import { checkInstalledUpdate, offerUpdate } from '~/composables/usePwa'
+import { dropSecondModelCopy } from '~/lib/httpCacheCleanup'
 
 const UPDATE_CHECK_MS = 60_000
 
@@ -44,6 +45,9 @@ export default defineNuxtPlugin((nuxtApp) => {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') lookForUpdate()
     })
+
+    // Not done, for example offline: the next launch tries again.
+    dropSecondModelCopy().catch(err => console.warn('[SW] HTTP cache not cleared:', err))
   }
 
   const start = () => register().catch(err => console.warn('[SW] registration failed:', err))

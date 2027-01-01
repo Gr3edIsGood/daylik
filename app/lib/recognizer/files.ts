@@ -8,7 +8,8 @@ import manifest from './manifest.json'
  * It lives in its own Cache Storage entry, keyed by TinyASR version: app releases
  * must not make the user download the model again (the app's service worker keeps
  * every cache with this prefix). The package counts as present only when every
- * file is there in full, and an older one goes away only for a complete new one.
+ * file is there in full. An older one goes away only once the new one is saved
+ * and read back, or when the user gives it up to make room: replaceOlder().
  */
 const CACHE_PREFIX = 'daylik-asr-'
 const CACHE = CACHE_PREFIX + manifest.version
@@ -25,13 +26,21 @@ interface PackageFile { name: string; bytes: number; sha256: string }
 interface Located { file: PackageFile; blob: Blob | null; saved: boolean }
 interface Fetched { file: PackageFile; bytes: ArrayBuffer }
 
-export interface LoadedFiles {
+export interface Stored {
+  /** False when the browser refused to keep the files: they work until the app is closed. */
+  saved: boolean
+  /** What older packages take up when there was no room for this one; otherwise 0. */
+  olderBytes: number
+}
+
+export interface LoadedFiles extends Stored {
   wasm: ArrayBuffer
   model: ArrayBuffer
   vad: ArrayBuffer
-  /** False when the browser refused to keep the files: they work until the app is closed. */
-  saved: boolean
 }
+
+/** Files there was no room for, kept so that replaceOlder() needs no second download. */
+let unsaved: Fetched[] = []
 
 function neededFiles(): PackageFile[] {
   const { wasm, wasmRelaxed, model, vad } = manifest.files
@@ -55,23 +64,40 @@ export async function loadFiles(download: boolean, onProgress: (fraction: number
   const found = await locate()
   if (found.every(({ saved }) => saved)) {
     await dropPackages(await olderPackages())
-    return unpack(await Promise.all(found.map(({ blob }) => blob!.arrayBuffer())), true)
+    return unpack(await Promise.all(found.map(({ blob }) => blob!.arrayBuffer())), { saved: true, olderBytes: 0 })
   }
   if (!download && sumMissing(found)) return null
 
   // One window at a time: the next one finds the finished package instead of fetching it again.
-  const { buffers, saved } = await navigator.locks.request(CACHE, async () => {
+  const { buffers, stored } = await navigator.locks.request(CACHE, async () => {
     const located = await locate()
     const buffers = await fetchMissing(located, onProgress)
-    const saved = await save(located.flatMap(({ file, saved }, i) => (saved ? [] : [{ file, bytes: buffers[i]! }])))
-    if (saved) await dropPackages(await olderPackages())
-    return { buffers, saved }
+    const files = located.flatMap(({ file, saved }, i) => (saved ? [] : [{ file, bytes: buffers[i]! }]))
+    const stored = await keep(files)
+    // Nothing was missing: what couldn't be copied is still there in the older package.
+    if (!sumMissing(located)) return { buffers, stored: { saved: true, olderBytes: 0 } }
+    unsaved = stored.olderBytes ? files : []
+    return { buffers, stored }
   })
-  return unpack(buffers, saved)
+  return unpack(buffers, stored)
 }
 
-async function unpack([wasm, model, vad]: ArrayBuffer[], saved: boolean): Promise<LoadedFiles> {
-  return { wasm: wasm!, model: await gunzip(model!), vad: await gunzip(vad!), saved }
+/** The user gave up the older packages for the one in memory. */
+export function replaceOlder(): Promise<Stored> {
+  return navigator.locks.request(CACHE, async () => {
+    // There may be room by now, or another window may have saved the package.
+    let stored = await keep(unsaved)
+    if (stored.olderBytes) {
+      await dropPackages(await olderPackages())
+      stored = await keep(unsaved)
+    }
+    unsaved = []
+    return stored
+  })
+}
+
+async function unpack([wasm, model, vad]: ArrayBuffer[], stored: Stored): Promise<LoadedFiles> {
+  return { wasm: wasm!, model: await gunzip(model!), vad: await gunzip(vad!), ...stored }
 }
 
 // ── Finding the files on the device ──────────────────────────────────────────
@@ -166,43 +192,51 @@ async function fromNetwork(file: PackageFile, onChunk: (bytes: number) => void, 
 
 // ── Saving ───────────────────────────────────────────────────────────────────
 
-/** Completes the package on the device, or takes back what it wrote and returns false. */
-async function save(files: Fetched[]): Promise<boolean> {
-  if (!files.length) return true
-  const cache = await caches.open(CACHE)
-  // The largest first: if it doesn't fit, nothing else needs writing.
-  const queue = files.toSorted((a, b) => b.file.bytes - a.file.bytes)
-  const write = async () => {
-    for (const { file, bytes } of queue) await cache.put(BASE_URL + file.name, new Response(bytes))
+/**
+ * Saves the files and only then drops the older packages. Whether both fit is
+ * found out by writing: storage.estimate() doesn't tell the real quota.
+ */
+async function keep(files: Fetched[]): Promise<Stored> {
+  const error = await save(files)
+  if (!error) {
+    await dropPackages(await olderPackages())
+    return { saved: true, olderBytes: 0 }
   }
+  // Giving up the older packages helps only against a lack of space.
+  const full = error.name === 'QuotaExceededError'
+  return { saved: false, olderBytes: full ? await sizeOf(await olderPackages()) : 0 }
+}
+
+/** Completes the package on the device, or takes back what it wrote and returns the error. */
+async function save(files: Fetched[]): Promise<Error | null> {
+  if (!files.length) return null
+  const cache = await caches.open(CACHE)
   try {
-    await write().catch(async (err) => {
-      // This version can't run an older package. With the new one complete in
-      // memory the old one may give way, but only when that frees enough space.
-      if (err.name !== 'QuotaExceededError' || !await fitsWithoutOlder(files)) throw err
-      await dropPackages(await olderPackages())
-      await write()
-    })
-    return true
+    // The largest first: if it doesn't fit, nothing else needs writing.
+    for (const { file, bytes } of files.toSorted((a, b) => b.file.bytes - a.file.bytes)) {
+      const url = BASE_URL + file.name
+      await cache.put(url, new Response(bytes))
+      const written = await wholeFile(cache, url, file)
+      if (!written || !await isIntact(await written.arrayBuffer(), file)) throw new Error(`${url}: stored copy is damaged`)
+    }
+    return null
   }
   catch (err) {
     // A full disk or private mode must not stop this session from working.
     console.warn('[recognizer] model not saved:', err)
     await Promise.all(files.map(({ file }) => cache.delete(BASE_URL + file.name)))
     if (!(await cache.keys()).length) await caches.delete(CACHE)
-    return false
+    return err as Error
   }
 }
 
-async function fitsWithoutOlder(files: Fetched[]): Promise<boolean> {
-  let freed = 0
-  for (const name of await olderPackages()) {
+async function sizeOf(packages: string[]): Promise<number> {
+  let sum = 0
+  for (const name of packages) {
     const cache = await caches.open(name)
-    for (const key of await cache.keys()) freed += (await (await cache.match(key))!.blob()).size
+    for (const key of await cache.keys()) sum += (await (await cache.match(key))!.blob()).size
   }
-  const { quota = 0, usage = 0 } = await navigator.storage.estimate()
-  const needed = files.reduce((sum, { file }) => sum + file.bytes, 0)
-  return freed > 0 && usage - freed + needed <= quota
+  return sum
 }
 
 async function packageNames(): Promise<string[]> {
@@ -212,11 +246,17 @@ async function packageNames(): Promise<string[]> {
 /** Created before ours: a window still open on an earlier release must not delete a newer package. */
 async function olderPackages(): Promise<string[]> {
   const names = await packageNames()
-  return names.slice(0, Math.max(0, names.indexOf(CACHE)))
+  const own = names.indexOf(CACHE)
+  return own < 0 ? names : names.slice(0, own)
 }
 
-function dropPackages(names: string[]) {
-  return Promise.all(names.map(name => caches.delete(name)))
+/** Entry by entry: Chrome keeps the space of a deleted cache until its entries are gone (measured). */
+async function dropPackages(names: string[]) {
+  for (const name of names) {
+    const cache = await caches.open(name)
+    await Promise.all((await cache.keys()).map(key => cache.delete(key)))
+    await caches.delete(name)
+  }
 }
 
 function gunzip(bytes: ArrayBuffer): Promise<ArrayBuffer> {
