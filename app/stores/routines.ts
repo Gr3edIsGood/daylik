@@ -70,9 +70,17 @@ export const useRoutinesStore = defineStore('routines', {
       this.loaded      = true
     },
 
-    async add(data: Omit<Routine, 'id' | 'createdAt' | 'updatedAt'>): Promise<Routine> {
-      const routine = await $fetch<Routine>('/api/db/routines', { method: 'POST', body: data })
-      this.all.push(routine)
+    /** `idempotencyKey`: a retry with the same key returns the routine created first. */
+    async add(data: Omit<Routine, 'id' | 'createdAt' | 'updatedAt'>, options: { idempotencyKey?: string } = {}): Promise<Routine> {
+      const routine = await $fetch<Routine>('/api/db/routines', { method: 'POST', body: { ...data, ...options } })
+      // A keyed retry can return a routine this list already holds, even one waiting to be deleted.
+      const index = this.all.findIndex(r => r.id === routine.id)
+      const existing = this.all[index]
+      if (existing) {
+        this.all[index] = { ...existing, ...routine }
+        usePendingDeletions().cancel('routine', routine.id)
+      }
+      else this.all.push(routine)
       return routine
     },
 

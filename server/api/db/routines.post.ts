@@ -1,6 +1,7 @@
 import { db } from '../../db/index'
 import { routines, routineCompletions, routineStreaks } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
+import { readIdempotencyKey } from '../../utils/idempotency'
 
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
@@ -72,7 +73,20 @@ export default defineEventHandler(async (event) => {
     createdAt:     now,
     updatedAt:     now,
   }
-  db.insert(routines).values(row).run()
+  const idempotencyKey = readIdempotencyKey(body)
+  const inserted = db.insert(routines).values({ ...row, idempotencyKey })
+    .onConflictDoNothing({ target: [routines.userId, routines.idempotencyKey] }).run()
+  if (!inserted.changes) {
+    // A retry of a create that already landed: return that routine; no second row, no broadcast.
+    const { idempotencyKey: _key, ...existing } = db.select().from(routines)
+      .where(and(eq(routines.userId, userId), eq(routines.idempotencyKey, idempotencyKey!))).get()!
+    return {
+      ...existing,
+      repeatDays:  JSON.parse(existing.repeatDays),
+      // Same migration as the list: legacy notifyAt → notifyTimes.
+      notifyTimes: existing.notifyTimes ? JSON.parse(existing.notifyTimes) : (existing.notifyAt ? [existing.notifyAt] : []),
+    }
+  }
   broadcastSync(userId, 'routines')
   return { ...row, repeatDays: body.repeatDays ?? [], notifyTimes: body.notifyTimes ?? [] }
 })

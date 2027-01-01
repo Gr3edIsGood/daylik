@@ -1,6 +1,7 @@
 import { db } from '../../db/index'
 import { projects, projectShares, pushSubscriptions, tasks, users } from '../../db/schema'
 import { eq, and, inArray } from 'drizzle-orm'
+import { readIdempotencyKey } from '../../utils/idempotency'
 import { isPushConfigured, sendPush } from '../../utils/push'
 import { sendUserMessage } from '../../utils/syncManager'
 
@@ -74,7 +75,15 @@ export default defineEventHandler(async (event) => {
     createdAt:    now,
     updatedAt:    now,
   }
-  db.insert(projects).values(row).run()
+  const idempotencyKey = readIdempotencyKey(body)
+  const inserted = db.insert(projects).values({ ...row, idempotencyKey })
+    .onConflictDoNothing({ target: [projects.userId, projects.idempotencyKey] }).run()
+  if (!inserted.changes) {
+    // A retry of a create that already landed: return that project; no second row, no broadcast.
+    const { idempotencyKey: _key, ...existing } = db.select().from(projects)
+      .where(and(eq(projects.userId, userId), eq(projects.idempotencyKey, idempotencyKey!))).get()!
+    return existing
+  }
   broadcastSync(userId, 'projects')
   return row
 })

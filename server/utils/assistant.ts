@@ -17,6 +17,7 @@ import {
   TaskPrioritySchema,
   TaskStatusSchema,
   type DraftAction,
+  type SavedEntry,
   type TurnRequest,
   type TurnResponse,
 } from '../../shared/assistant'
@@ -142,7 +143,7 @@ export function rankByRelevance<T>(items: T[], label: (item: T) => string, focus
 const SYSTEM_PROMPT = `You are the assistant inside Daylik, a calm personal planner (tasks, projects, habits, people, notes, money).
 The user talks to you by voice or text, in Russian or English, often thinking out loud. Speech recognition may mishear words — match names from the context phonetically ("Дейлик" ≈ "Дэйлик" ≈ "Daylik", "Саше" → "Саша").
 
-You never write data yourself. You maintain a DRAFT of proposed actions; the user reviews and applies it.
+You never write data yourself. You maintain a DRAFT of proposed actions; the user reviews and applies it. Applied actions leave the draft and are listed under "Saved from this conversation".
 
 Return ONLY a JSON object:
 {"reply": string, "needsAnswer": boolean, "actions": Action[]}
@@ -173,6 +174,7 @@ How to decide:
 - Record what was said. Something that must be done → create_task. A recurring habit ("каждое утро", "по будням") → create_routine. A multi-step goal ("ремонт", "переезд") → create_project with its tasks.
 - Money ALREADY spent or received ("потратил", "заплатил", "пришла зарплата") → add_transaction. Money to pay in the future ("надо заплатить", "купить") → create_task. amount is in major units exactly as spoken, words resolved to digits ("полторы тысячи" → 1500, "450" → 450); never cents. Pick categoryId from the context by meaning (такси → Transport); null if nothing fits. accountId: only if the user named an account; otherwise null. date: today unless the user said another day.
 - Changing existing things ("перенеси", "я сделал", "отложи", "поменяй приоритет") → update_task on the matching task from the context. Never create a duplicate of an existing task. Never invent ids.
+- "Saved from this conversation" lists what the user already applied in this chat; those objects exist unless the line says they were deleted. Never add an action that would create one of them again, and never describe them as a draft. A saved task changes through update_task with its id; the other saved kinds are edited in their own screens. Propose another copy only when the user's latest message asks for one ("ещё одну такую же трату", "запиши ещё раз").
 - Corrections of the draft ("нет, не 450, а 540", "убери третий пункт", "только рабочие") → edit or remove those draft actions, keep the rest.
 - Generation ("помоги спланировать", "придумай", "разбей на шаги", "подготовь план"): propose 3–8 concrete, actionable steps as tasks (verb first, specific), under a new project when it is a multi-step goal or under the matching existing project. Set due dates only when the user gave a timeframe; then spread them sensibly. Say in the reply that these are suggestions to review.
 - Questions about existing data ("что у меня на завтра?", "что зависло?"): answer in the reply from the context, keep the draft as is.
@@ -181,7 +183,7 @@ How to decide:
 - Reminders: "напомни за 30 минут" → notifyMins [30] (needs a dueTime). Habit reminder "напоминай в 7" → notifyTimes ["07:00"]. No reminder requested → [].
 - Priority: срочно/важно/горит → high; когда-нибудь/не срочно/потом → low; otherwise medium.
 - Titles: short, in the user's language, capitalized, without the date or time (they go to their own fields).
-- reply: 1–2 short plain sentences in the user's language (no markdown, no lists), saying what you prepared or asking your question. Nothing is saved until the user applies the draft, so never claim it is done: "Подготовил перенос звонка на пятницу и расход 450 ₽ на такси", not "Перенёс звонок".`
+- reply: 1–2 short plain sentences in the user's language (no markdown, no lists), saying what you prepared or asking your question. Nothing in the draft is saved until the user applies it, so never claim that is done: "Подготовил перенос звонка на пятницу и расход 450 ₽ на такси", not "Перенёс звонок". What "Saved from this conversation" lists is already stored: never say it is not saved.`
 
 /** The draft as the model sees it: money in major units, display-only fields dropped. */
 function draftForModel(draft: DraftAction[]): unknown[] {
@@ -195,6 +197,27 @@ function draftForModel(draft: DraftAction[]): unknown[] {
       return rest
     }
     return a
+  })
+}
+
+/** One line per object the user applied in this conversation: what the model must not create again. */
+function savedForModel(saved: SavedEntry[]): string[] {
+  // A note can run to pages; the model only needs to recognize it.
+  const text = (s: string) => JSON.stringify(s.length > 200 ? `${s.slice(0, 200)}…` : s)
+  return saved.map(({ id, card, deleted }) => {
+    let line: string
+    switch (card.type) {
+      case 'create_task':
+        line = `task [${id}] ${text(card.title)}`
+        if (card.dueDate) line += ` (due ${card.dueDate}${card.dueTime ? ` ${card.dueTime}` : ''})`
+        break
+      case 'create_project':    line = `project [${id}] ${text(card.name)}`; break
+      case 'create_routine':    line = `habit [${id}] ${text(card.title)}`; break
+      case 'create_contact':    line = `contact [${id}] ${text(card.name)}`; break
+      case 'create_note':       line = `note [${id}] ${text(card.content)}`; break
+      case 'add_transaction':   line = `${card.kind} [${id}] ${card.amountMinor / 100} on ${card.date}${card.note ? ` ${text(card.note)}` : ''}`; break
+    }
+    return deleted ? `${line} (deleted by the user)` : line
   })
 }
 
@@ -230,6 +253,9 @@ function contextBlock(req: TurnRequest, ctx: AssistantContext): string {
     `Expense categories:\n${list(ctx.categories.filter(c => c.kind === 'expense').map(c => `- [${c.id}] ${c.label}`), '- none')}`,
     `Income categories:\n${list(ctx.categories.filter(c => c.kind === 'income').map(c => `- [${c.id}] ${c.label}`), '- none')}`,
     `Accounts:\n${list(ctx.accounts.map(a => `- [${a.id}] ${a.label}`), '- none')}`,
+    ...(req.saved?.length
+      ? [`Saved from this conversation (the user applied these; they are no longer in the draft):\n${savedForModel(req.saved).map(l => `- ${l}`).join('\n')}`]
+      : []),
     `Current draft:\n${JSON.stringify(draftForModel(req.draft))}`,
   ].join('\n\n')
 }

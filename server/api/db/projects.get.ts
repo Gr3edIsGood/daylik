@@ -51,17 +51,20 @@ export default defineEventHandler(async (event) => {
   }
 
   return [
-    ...own.map(p => ({
+    ...own.map(({ idempotencyKey: _key, ...p }) => ({
       ...p,
       isShared:       false  as const,
       sharePermission: null  as null,
       shareOwnerName:  null  as null,
     })),
-    ...sharedRows.map(r => ({
-      ...r.project,
-      isShared:        true as const,
-      sharePermission: r.permission as 'view' | 'edit',
-      shareOwnerName:  ownerMap[r.ownerUserId] ?? 'Unknown',
-    })),
+    ...sharedRows.map((r) => {
+      const { idempotencyKey: _key, ...project } = r.project
+      return {
+        ...project,
+        isShared:        true as const,
+        sharePermission: r.permission as 'view' | 'edit',
+        shareOwnerName:  ownerMap[r.ownerUserId] ?? 'Unknown',
+      }
+    }),
   ]
 })

@@ -1,6 +1,8 @@
 import {
   ASSISTANT_LIMITS,
+  CreateActionSchema,
   DraftActionSchema,
+  type CreateAction,
   type DraftAction,
   type HistoryMessage,
   type TurnRequest,
@@ -14,6 +16,7 @@ import { useRoutinesStore } from '~/stores/routines'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore } from '~/stores/tasks'
 import { PROJECT_COLORS, PROJECT_ICONS, type Task } from '~/types'
+import { isCreate, stableCard, type SavedEntry } from '~/lib/assistantCards'
 import { localDateKey } from '~/lib/money'
 
 /**
@@ -65,6 +68,10 @@ interface StoredConversation {
   undo:     Snapshot[]
   /** Draft ids already written to the stores; never re-applied. */
   applied:  string[]
+  /** Objects this conversation saved, with the cards that created them. */
+  saved:    SavedEntry[]
+  /** Create cards that arrived after something was saved and wait for the user's tick. */
+  unconfirmed: string[]
   /** Create keys by draft id, saved before the POST; a retry after a lost reply writes once. */
   keys:     Array<[string, PendingWrite]>
   /** Text sitting in the composer; an in-flight turn's text lands here. */
@@ -94,15 +101,19 @@ const trialAvailable = computed(() => plus.value?.enabled === true && plus.value
 const undoStack = shallowRef<Snapshot[]>([])
 /** Draft actions already written to the stores in this conversation. */
 const applied   = ref(new Set<string>())
+/** Objects this conversation saved; what the next turn is told, and what makes its new cards wait for a tick. */
+const saved     = ref<SavedEntry[]>([])
+/** Create cards that arrived after something was saved: the user decides whether they are new. */
+const unconfirmed = ref(new Set<string>())
 /**
- * A task create that may already have landed: its idempotency key, once posted the card as
+ * A create that may already have landed: its idempotency key, once posted the card as
  * first sent, and the card fields a later create or update carried without the tab learning
  * whether it landed.
  * Keyed by draft id in a Map — ids come from the model, and a plain object would find
  * inherited names such as `constructor` or `__proto__`.
  */
 interface PendingWrite {
-  /** The idempotency key of the task create; absent for a plain update card. */
+  /** The idempotency key of the create; absent for a plain update card. */
   key?: string
   /** The card as the create first sent it; absent until the first send is known to have left. */
   sent?: string
@@ -113,10 +124,62 @@ interface PendingWrite {
    * the request so a reload cannot reuse a number the server has recorded.
    */
   seq?: number
+  /**
+   * A create whose reply was lost and whose id the model then reused for a different card.
+   * The card is a new object with its own key; this is kept at hand for the case the user
+   * says the card is an edit of that create, which only then sends its key again.
+   */
+  lost?: LostCreate
+}
+
+/** The create a card may be an edit of: what it sent, and whether the user said it is one. */
+interface LostCreate {
+  key:     string
+  sent:    string
+  updated?: string[]
+  keep?:   boolean
 }
 const writeKeys = ref(new Map<string, PendingWrite>())
 /** Task card fields a retried create may still have to bring into the task. */
 const RETRY_FIELDS = ['title', 'description', 'priority', 'dueDate', 'dueTime', 'notifyMins', 'projectId'] as const
+/** Card fields a retried create of the other kinds may still have to bring into its object. */
+const CARD_RETRY_FIELDS: Record<CreateAction['type'], readonly string[]> = {
+  create_task:     RETRY_FIELDS,
+  create_project:  ['name', 'description'],
+  create_routine:  ['title', 'repeatDays', 'preferredTime', 'notifyTimes'],
+  create_contact:  ['name', 'relationship', 'company'],
+  create_note:     ['kind', 'title', 'content'],
+  add_transaction: ['kind', 'amountMinor', 'categoryId', 'accountId', 'date', 'note'],
+}
+
+/** getRandomValues, unlike crypto.randomUUID, also works over plain HTTP. */
+function newKey(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * The fields a retried create must still bring into its object: those the card gained since
+ * its first send, and those an earlier request of this card carried without an answer.
+ */
+function retriedFields(action: CreateAction, sent: string | undefined, updated: string[], fields: readonly string[]): string[] {
+  if (sent === undefined) return []
+  // The draft's cards are of one union type; their fields are read by name.
+  const card = action as unknown as Record<string, unknown>
+  const first = JSON.parse(sent) as Record<string, unknown>
+  return fields.filter(key => updated.includes(key) || JSON.stringify(card[key]) !== JSON.stringify(first[key]))
+}
+
+/** What a create card sends: its own write, or the lost create it may be an edit of once the user said so. */
+function writeFor(pending: PendingWrite | undefined): { key?: string; sent?: string; updated: string[]; lost?: LostCreate } {
+  const lost = pending?.lost?.keep ? pending.lost : undefined
+  return { key: lost?.key ?? pending?.key, sent: lost?.sent ?? pending?.sent, updated: lost?.updated ?? pending?.updated ?? [], lost }
+}
+
+/** The pending write with the fields a retry must remember, on the write it actually sends. */
+function withUpdated(pending: PendingWrite, fields: string[], lost: LostCreate | undefined): PendingWrite {
+  const merged = [...new Set([...(lost ? lost.updated : pending.updated) ?? [], ...fields])]
+  return lost ? { ...pending, lost: { ...lost, updated: merged } } : { ...pending, updated: merged }
+}
 
 /** The turn currently waiting for the server, so it can be cancelled cleanly. */
 interface Inflight { controller: AbortController; before: Snapshot; input: string }
@@ -234,35 +297,49 @@ function hydrate(id: string) {
     drop()
     return
   }
-  const saved = data as StoredConversation
+  const record = data as StoredConversation
 
-  const restoredMessages = Array.isArray(saved.messages) ? saved.messages.filter(isConversationMessage) : []
-  const restoredDraft    = parseDraftList(saved.draft)
+  const restoredMessages = Array.isArray(record.messages) ? record.messages.filter(isConversationMessage) : []
+  const restoredDraft    = parseDraftList(record.draft)
 
   messages.value = restoredMessages
   draft.value = restoredDraft
   selected.value = new Set(
-    Array.isArray(saved.selected)
-      ? saved.selected.filter(s => typeof s === 'string' && restoredDraft.some(a => a.id === s))
+    Array.isArray(record.selected)
+      ? record.selected.filter(s => typeof s === 'string' && restoredDraft.some(a => a.id === s))
       : [],
   )
-  undoStack.value = Array.isArray(saved.undo)
-    ? saved.undo.filter(isSnapshot).map(s => ({
+  undoStack.value = Array.isArray(record.undo)
+    ? record.undo.filter(isSnapshot).map(s => ({
         messages: s.messages.filter(isConversationMessage),
         draft:    parseDraftList(s.draft),
         selected: s.selected.filter(s => typeof s === 'string'),
       }))
     : []
-  applied.value = new Set(Array.isArray(saved.applied) ? saved.applied.filter(s => typeof s === 'string') : [])
-  writeKeys.value = new Map(Array.isArray(saved.keys)
-    ? saved.keys.filter((e): e is [string, PendingWrite] => Array.isArray(e) && typeof e[0] === 'string'
+  applied.value = new Set(Array.isArray(record.applied) ? record.applied.filter(s => typeof s === 'string') : [])
+  saved.value = Array.isArray(record.saved)
+    ? record.saved.flatMap((entry) => {
+        if (!entry || typeof entry !== 'object' || (entry.id !== null && typeof entry.id !== 'string')) return []
+        const card = CreateActionSchema.safeParse(entry.card)
+        return card.success ? [{ id: entry.id, card: card.data }] : []
+      })
+    : []
+  unconfirmed.value = new Set(Array.isArray(record.unconfirmed)
+    ? record.unconfirmed.filter(s => typeof s === 'string' && restoredDraft.some(a => a.id === s))
+    : [])
+  writeKeys.value = new Map(Array.isArray(record.keys)
+    ? record.keys.filter((e): e is [string, PendingWrite] => Array.isArray(e) && typeof e[0] === 'string'
       && (e[1]?.key === undefined || typeof e[1].key === 'string')
       && (e[1].sent === undefined || typeof e[1].sent === 'string')
       && (e[1].updated === undefined || (Array.isArray(e[1].updated) && e[1].updated.every(f => typeof f === 'string')))
-      && (e[1].seq === undefined || (typeof e[1].seq === 'number' && Number.isSafeInteger(e[1].seq) && e[1].seq >= 1)))
+      && (e[1].seq === undefined || (typeof e[1].seq === 'number' && Number.isSafeInteger(e[1].seq) && e[1].seq >= 1))
+      && (e[1].lost === undefined || (!!e[1].lost && typeof e[1].lost === 'object'
+        && typeof e[1].lost.key === 'string' && typeof e[1].lost.sent === 'string'
+        && (e[1].lost.updated === undefined || (Array.isArray(e[1].lost.updated) && e[1].lost.updated.every(f => typeof f === 'string')))
+        && (e[1].lost.keep === undefined || typeof e[1].lost.keep === 'boolean'))))
     : [])
-  composer.value = typeof saved.composer === 'string' ? saved.composer : ''
-  error.value = saved.interrupted ? 'voice.error_interrupted' : null
+  composer.value = typeof record.composer === 'string' ? record.composer : ''
+  error.value = record.interrupted ? 'voice.error_interrupted' : null
   phase.value = 'idle'
 
   // Keep new message keys ahead of everything restored.
@@ -295,6 +372,8 @@ function resetForAccountChange(id: string | null) {
   selected.value = new Set()
   undoStack.value = []
   applied.value = new Set()
+  saved.value = []
+  unconfirmed.value = new Set()
   writeKeys.value = new Map()
   phase.value = 'idle'
   composer.value = ''
@@ -314,6 +393,7 @@ function persist() {
   try {
     const empty = !messages.value.length && !draft.value.length && !selected.value.size
       && !undoStack.value.length && !composer.value.trim() && !applied.value.size
+      && !saved.value.length && !unconfirmed.value.size
     const key = storageKey(id)
     if (empty) {
       // Nothing to keep: drop a stale record instead of storing emptiness.
@@ -335,6 +415,8 @@ function persist() {
       selected: steady.selected,
       undo:     undoStack.value,
       applied:  [...applied.value],
+      saved:    saved.value,
+      unconfirmed: [...unconfirmed.value],
       keys:     [...writeKeys.value],
       composer: inflight ? mergeIntoComposer(composer.value, inflight.input) : composer.value,
       // Kept until the user acts, so a second reload still shows why the text is back.
@@ -344,7 +426,7 @@ function persist() {
   catch { /* quota or serialization failure — keep the in-memory copy */ }
 }
 
-watch([messages, draft, selected, undoStack, composer, applied, error], persist)
+watch([messages, draft, selected, undoStack, composer, applied, saved, unconfirmed, error], persist)
 
 /**
  * Conversation state for the voice/text assistant (VoiceCapture).
@@ -425,6 +507,30 @@ export function useAssistant() {
     }
   }
 
+  /**
+   * The saved object is no longer in the list this tab shows: deleted, or waiting out its
+   * undo window. A list that never loaded says nothing.
+   */
+  function gone(entry: SavedEntry): boolean {
+    const id = entry.id
+    if (!id) return false
+    switch (entry.card.type) {
+      case 'create_task':     return tasksStore.loaded && !tasksStore.items.some(t => t.id === id)
+      case 'create_project':  return projectsStore.loaded && !projectsStore.items.some(p => p.id === id)
+      case 'create_routine':  return routinesStore.loaded && !routinesStore.items.some(r => r.id === id)
+      case 'create_contact':  return contactsStore.loaded && !contactsStore.items.some(c => c.id === id)
+      case 'create_note':     return libraryStore.loaded && !libraryStore.items.some(i => i.id === id)
+      case 'add_transaction': return financeStore.loaded && !financeStore.transactions.some(t => t.id === id)
+    }
+  }
+
+  /** What the model is told about this conversation: every object known to exist, with the card that created it. */
+  function savedForRequest(): NonNullable<TurnRequest['saved']> {
+    return saved.value.flatMap(entry => (entry.id
+      ? [{ id: entry.id, card: entry.card, ...(gone(entry) ? { deleted: true } : {}) }]
+      : []))
+  }
+
   /** Sends one user utterance. On failure the text goes back to the composer and false is returned. */
   async function send(text: string): Promise<boolean> {
     const input = text.trim().slice(0, ASSISTANT_LIMITS.maxInputChars)
@@ -445,7 +551,7 @@ export function useAssistant() {
     try {
       const res = await $fetch<TurnResponse>('/api/assistant/turn', {
         method: 'POST',
-        body:   { input, history, draft: toRaw(draft.value), clock: clock(), locale: locale.value === 'en' ? 'en' : 'ru' } satisfies TurnRequest,
+        body:   { input, history, draft: toRaw(draft.value), saved: savedForRequest(), clock: clock(), locale: locale.value === 'en' ? 'en' : 'ru' } satisfies TurnRequest,
         signal: turn.controller.signal,
       })
       if (inflight !== turn) return false
@@ -455,16 +561,53 @@ export function useAssistant() {
       // The draft is replaced wholesale, so previously-applied ids no longer
       // refer to anything: drop the guard, the user can apply fresh proposals.
       applied.value = new Set()
+      // A create card under an id the draft no longer holds is a new operation. Nothing ties it
+      // to a request already carried out — the model reuses ids such as t1 and n1, and a second
+      // identical expense is legitimate — so once this conversation has saved something, every
+      // new create card waits for the user's tick. Cards the draft already held keep their ticks.
+      const fresh = res.draft.filter(a => !previous.has(a.id) && isCreate(a) && saved.value.length > 0).map(a => a.id)
       selected.value = new Set(res.draft
-        .filter(a => !previous.has(a.id) || selected.value.has(a.id))
+        .filter(a => previous.has(a.id) ? selected.value.has(a.id) : !fresh.includes(a.id))
         .map(a => a.id))
-      // A pending key belongs to one card: the assistant may reuse an id for a different
-      // task, and that one must be created, not answered with the earlier write.
-      writeKeys.value = new Map([...writeKeys.value].filter(([id]) => {
-        const before = draft.value.find(a => a.id === id)
+      unconfirmed.value = new Set([...unconfirmed.value]
+        .filter(id => res.draft.some(a => a.id === id) && !selected.value.has(id))
+        .concat(fresh))
+      // A pending write belongs to its card: the create the model returns unchanged under the
+      // same id is the same operation, so a retry after a lost reply reaches the object the
+      // first request wrote. An update card keeps its write number only while the model returns
+      // it unchanged. A write whose card the reply dropped is over. What either may have written
+      // is remembered as saved.
+      const keys = new Map<string, PendingWrite>()
+      const remember = (sent: string) => {
+        saved.value = [...saved.value, { id: null, card: JSON.parse(sent) as CreateAction }].slice(-ASSISTANT_LIMITS.maxSaved)
+      }
+      for (const [id, pending] of writeKeys.value) {
         const after = res.draft.find(a => a.id === id)
-        return before && after && JSON.stringify(before) === JSON.stringify(after)
-      }))
+        if (!after) {
+          if (pending.sent !== undefined) remember(pending.sent)
+          continue
+        }
+        if (after.type === 'update_task') {
+          const before = draft.value.find(a => a.id === id)
+          if (before && JSON.stringify(before) === JSON.stringify(after)) keys.set(id, pending)
+          continue
+        }
+        // Nothing was sent yet, or the same card came back: still one create.
+        if (pending.sent === undefined || stableCard(after) === pending.sent) keys.set(id, pending)
+        // A different card under the id of a create whose reply was lost: an edit of that create,
+        // or a new object? An id says nothing — the model reuses t1 and n1 — and the content
+        // decides nothing either, a second identical expense is legitimate. So the card is a new
+        // object with its own key, and the lost create is kept at hand for the user's choice.
+        else {
+          remember(pending.sent)
+          keys.set(id, { key: newKey(), lost: { key: pending.key!, sent: pending.sent, updated: pending.updated } })
+        }
+      }
+      // Every create is keyed when it first appears, so a copied tab applies the same card with the same key.
+      for (const a of res.draft) {
+        if (isCreate(a) && !keys.has(a.id)) keys.set(a.id, { key: newKey() })
+      }
+      writeKeys.value = keys
       draft.value = res.draft
       messages.value = [...messages.value, { id: `m${++messageSeq}`, role: 'assistant', content: res.reply, question: res.needsAnswer }]
       if (trialAvailable.value) void refreshPlus()
@@ -527,16 +670,35 @@ export function useAssistant() {
     if (next.has(id)) next.delete(id)
     else next.add(id)
     selected.value = next
+    // The user has decided about this card; it no longer needs the note.
+    if (unconfirmed.value.has(id)) unconfirmed.value = new Set([...unconfirmed.value].filter(s => s !== id))
   }
 
   function remove(id: string) {
     draft.value = draft.value.filter(a => a.id !== id)
     selected.value = new Set([...selected.value].filter(s => s !== id))
+    unconfirmed.value = new Set([...unconfirmed.value].filter(s => s !== id))
   }
 
   function update(id: string, patch: Partial<DraftAction>) {
     draft.value = draft.value.map(a => (a.id === id ? { ...a, ...patch } as DraftAction : a))
   }
+
+  /**
+   * The user decides what a card is that the model returned under the id of a create whose
+   * reply was lost: an edit of that create (`true`), or a new object (`false`, the default).
+   */
+  function keepCreated(id: string) {
+    const pending = writeKeys.value.get(id)
+    if (!pending?.lost) return
+    writeKeys.value = new Map(writeKeys.value).set(id, { ...pending, lost: { ...pending.lost, keep: !pending.lost.keep } })
+  }
+
+  /** Create cards that may be an edit of a create whose reply was lost: `true` once the user said they are. */
+  const retry = computed(() => new Map(draft.value.flatMap((a) => {
+    const lost = writeKeys.value.get(a.id)?.lost
+    return lost ? [[a.id, lost.keep === true] as const] : []
+  })))
 
   const WRITE_TASK_FIELDS = ['title', 'description', 'status', 'priority', 'dueDate', 'dueTime', 'projectId', 'labels', 'notifyTimes', 'recurrence'] as const
 
@@ -649,22 +811,59 @@ export function useAssistant() {
     throw new Error('the task changed while the edit was in flight')
   }
 
-  async function applyOne(action: DraftAction, createdProjects: Map<string, string>) {
+  /**
+   * Writes one create card with its key. A retry of a create that may already have landed
+   * returns the object the first request wrote; the fields the card gained since that request
+   * are then brought into it, so an edit after a lost reply is never silently dropped.
+   * `keep` returns the fields the update endpoint must always carry (it would otherwise clear them).
+   */
+  async function createCard<T extends { id: string }>(
+    action: CreateAction,
+    add: (options: { idempotencyKey?: string }) => Promise<T>,
+    update: (id: string, data: Record<string, unknown>) => Promise<unknown>,
+    keep: (item: T) => Record<string, unknown> = () => ({}),
+  ): Promise<T> {
+    const pending = writeKeys.value.get(action.id)
+    const write = writeFor(pending)
+    const fields = retriedFields(action, write.sent, write.updated, CARD_RETRY_FIELDS[action.type])
+    if (pending && write.sent === undefined) {
+      // Saved before the request: a retry after a lost reply reuses the key instead of writing twice.
+      writeKeys.value = new Map(writeKeys.value).set(action.id, { ...pending, sent: stableCard(action) })
+      persist()
+    }
+    else if (pending && fields.length) {
+      // Saved before the requests: if their answers are lost too, the next retry sends these fields again.
+      writeKeys.value = new Map(writeKeys.value).set(action.id, withUpdated(pending, fields, write.lost))
+      persist()
+    }
+    const item = await add({ idempotencyKey: write.key })
+    if (fields.length) {
+      const data = keep(item)
+      for (const key of fields) data[action.type === 'create_note' && key === 'kind' ? 'type' : key] = (action as unknown as Record<string, unknown>)[key]
+      await update(item.id, data)
+    }
+    return item
+  }
+
+  /** Writes one card; returns the object a create made. */
+  async function applyOne(action: DraftAction, createdProjects: Map<string, string>): Promise<{ id: string } | undefined> {
     const projectRef = (id: string | null | undefined) =>
       (id && (createdProjects.get(id) ?? projectsStore.items.find(p => p.id === id)?.id)) || projectsStore.inboxId || ''
 
     switch (action.type) {
       case 'create_project': {
-        const p = await projectsStore.add({
-          name:        action.name,
-          description: action.description ?? undefined,
-          color:       PROJECT_COLORS[Math.floor(Math.random() * PROJECT_COLORS.length)]!,
-          icon:        PROJECT_ICONS[Math.floor(Math.random() * PROJECT_ICONS.length)]!,
-          status:      'active',
-          type:        'project',
-        })
+        const p = await createCard(action,
+          options => projectsStore.add({
+            name:        action.name,
+            description: action.description ?? undefined,
+            color:       PROJECT_COLORS[Math.floor(Math.random() * PROJECT_COLORS.length)]!,
+            icon:        PROJECT_ICONS[Math.floor(Math.random() * PROJECT_ICONS.length)]!,
+            status:      'active',
+            type:        'project',
+          }, options),
+          (id, data) => projectsStore.update(id, data as Parameters<typeof projectsStore.update>[1]))
         createdProjects.set(action.id, p.id)
-        return
+        return p
       }
       case 'create_task': {
         const body = {
@@ -691,9 +890,10 @@ export function useAssistant() {
         // the first send, and again each field an earlier request carried without an answer, now
         // with the card's value: it may be in the task even though the card is back to the first
         // value. Every other field may have been changed on the task meanwhile and stays as it is.
-        const first = pending?.sent === undefined ? null : JSON.parse(pending.sent) as typeof card
+        const write = writeFor(pending)
+        const first = write.sent === undefined ? null : JSON.parse(write.sent) as typeof card
         const fields = !first ? [] : RETRY_FIELDS.filter(k =>
-          pending?.updated?.includes(k) || JSON.stringify(card[k]) !== JSON.stringify(first[k]))
+          write.updated.includes(k) || JSON.stringify(card[k]) !== JSON.stringify(first[k]))
         // Same columns a fresh create of the edited card would set: null clears a date, time or
         // description, [] clears reminders. The server stores them independently, so a cleared
         // time keeps the reminders exactly as a create with no time would.
@@ -710,19 +910,19 @@ export function useAssistant() {
           if (!target) throw new Error(`Project ${card.projectId ?? 'Inbox'} is not loaded`)
           data.projectId = target
         }
-        if (pending && pending.sent === undefined) {
+        if (pending && write.sent === undefined) {
           writeKeys.value = new Map(writeKeys.value).set(action.id, { ...pending, sent })
           persist()
         }
         else if (pending && fields.length) {
           // Saved before the requests: the create (if this is the one that lands) or the update
           // carries these fields, and if its answer is lost too, the next retry sends them again.
-          writeKeys.value = new Map(writeKeys.value).set(action.id, { ...pending, updated: [...new Set([...(pending.updated ?? []), ...fields])] })
+          writeKeys.value = new Map(writeKeys.value).set(action.id, withUpdated(pending, fields, write.lost))
           persist()
         }
-        const task = await tasksStore.add(body, { idempotencyKey: pending?.key })
-        if (fields.length) await writeTaskUpdate(action.id, task.id, data as Partial<Task>, pending?.key)
-        return
+        const task = await tasksStore.add(body, { idempotencyKey: write.key })
+        if (fields.length) await writeTaskUpdate(action.id, task.id, data as Partial<Task>, write.key)
+        return task
       }
       case 'update_task': {
         const { status, projectId, ...fields } = action.changes
@@ -736,33 +936,41 @@ export function useAssistant() {
         return
       }
       case 'create_routine':
-        await routinesStore.add({
-          title:         action.title,
-          category:      'General',
-          repeatDays:    action.repeatDays,
-          preferredTime: action.preferredTime ?? undefined,
-          priority:      'medium',
-          active:        true,
-          notifyTimes:   action.notifyTimes,
-        })
-        return
+        return await createCard(action,
+          options => routinesStore.add({
+            title:         action.title,
+            category:      'General',
+            repeatDays:    action.repeatDays,
+            preferredTime: action.preferredTime ?? undefined,
+            priority:      'medium',
+            active:        true,
+            notifyTimes:   action.notifyTimes,
+          }, options),
+          (id, data) => routinesStore.update(id, data as Parameters<typeof routinesStore.update>[1]),
+          item => ({ repeatDays: item.repeatDays }))
       case 'create_contact':
-        await contactsStore.add({ name: action.name, relationship: action.relationship, company: action.company ?? undefined, tags: [] })
-        return
+        return await createCard(action,
+          options => contactsStore.add({ name: action.name, relationship: action.relationship, company: action.company ?? undefined, tags: [] }, options),
+          (id, data) => contactsStore.update(id, data as Parameters<typeof contactsStore.update>[1]),
+          item => ({ tags: item.tags }))
       case 'create_note':
-        await libraryStore.add({ type: action.kind, title: action.title ?? undefined, content: action.content, tags: [], favorite: false })
-        return
+        return await createCard(action,
+          options => libraryStore.add({ type: action.kind, title: action.title ?? undefined, content: action.content, tags: [], favorite: false }, options),
+          (id, data) => libraryStore.update(id, data as Parameters<typeof libraryStore.update>[1]),
+          item => ({ tags: item.tags }))
       case 'add_transaction':
-        await financeStore.addTransaction({
-          kind:        action.kind,
-          amountMinor: action.amountMinor,
-          accountId:   action.accountId,
-          toAccountId: null,
-          categoryId:  action.categoryId,
-          projectId:   null,
-          date:        action.date,
-          note:        action.note,
-        })
+        return await createCard(action,
+          options => financeStore.addTransaction({
+            kind:        action.kind,
+            amountMinor: action.amountMinor,
+            accountId:   action.accountId,
+            toAccountId: null,
+            categoryId:  action.categoryId,
+            projectId:   null,
+            date:        action.date,
+            note:        action.note,
+          }, options),
+          (id, data) => financeStore.updateTransaction(id, data as Parameters<typeof financeStore.updateTransaction>[1]))
     }
   }
 
@@ -781,23 +989,26 @@ export function useAssistant() {
     const createdProjects = new Map<string, string>()
     // References to projects created in this run now point at the real project.
     const remap = (id: string | null | undefined) => (id && createdProjects.get(id)) || id
-    const unkeyed = ordered.filter(a => a.type === 'create_task' && !writeKeys.value.has(a.id))
+    // A create the turns never keyed (a draft restored from an older record).
+    const unkeyed = ordered.filter(a => isCreate(a) && !writeKeys.value.has(a.id))
     if (unkeyed.length) {
       const next = new Map(writeKeys.value)
-      for (const a of unkeyed) {
-        // getRandomValues, unlike crypto.randomUUID, also works over plain HTTP.
-        const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
-        next.set(a.id, { key })
-      }
+      for (const a of unkeyed) next.set(a.id, { key: newKey() })
       writeKeys.value = next
       // Saved before the first POST: a retry after a lost reply reuses the key instead of writing twice.
       persist()
     }
     try {
       for (const action of ordered) {
-        await applyOne(action, createdProjects)
+        const created = await applyOne(action, createdProjects)
         // Signed out or cleared meanwhile: the rest of the draft is gone, never write into a new conversation.
         if (generation !== owner) return false
+        // The next turn is told what was saved; a write whose answer never came counts too.
+        if (isCreate(action)) {
+          const card = JSON.parse(stableCard(action)) as CreateAction
+          saved.value = [...saved.value, { id: created?.id ?? null, card }].slice(-ASSISTANT_LIMITS.maxSaved)
+        }
+        if (unconfirmed.value.has(action.id)) unconfirmed.value = new Set([...unconfirmed.value].filter(id => id !== action.id))
         applied.value = new Set([...applied.value, action.id])
         const pendingKeys = new Map(writeKeys.value)
         pendingKeys.delete(action.id)
@@ -839,6 +1050,9 @@ export function useAssistant() {
     draft,
     composer,
     selected: readonly(selected),
+    unconfirmed: readonly(unconfirmed),
+    retry,
+    keepCreated,
     error,
     limitResetAt: readonly(limitResetAt),
     trialAvailable,
@@ -860,6 +1074,9 @@ export function useAssistant() {
     apply,
   }
 }
+
+/** What `useAssistant()` hands to a surface: the conversation, the draft and the actions on them. */
+export type AssistantChat = ReturnType<typeof useAssistant>
 
 /**
  * Test seams: the module normally binds the session and storage through Nuxt

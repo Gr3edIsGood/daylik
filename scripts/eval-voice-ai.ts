@@ -16,7 +16,7 @@
  * raise it on a paid plan.
  * Configs run concurrently; configs of the same model share one budget.
  */
-import type { DraftAction, HistoryMessage } from '../shared/assistant'
+import type { DraftAction, HistoryMessage, SavedEntry } from '../shared/assistant'
 import { runAssistantTurn, type AssistantContext, type ChatFn } from '../server/utils/assistant'
 import { createAssistantChat, ASSISTANT_MODEL, ASSISTANT_REASONING, type ReasoningEffort } from '../server/utils/assistantModel'
 import { BASE_CONTEXT, BASE_CONTEXT_EN, DEFAULT_CLOCK, type ActionMatcher, type EvalCase, type Expectation } from './eval/fixtures'
@@ -140,13 +140,14 @@ async function runCase(c: EvalCase, model: string, reasoningEffort: ReasoningEff
   })
   let draft: DraftAction[] = []
   const history: HistoryMessage[] = []
+  const saved: SavedEntry[] = []
   const turns: TurnOutcome[] = []
 
   for (const turn of c.turns) {
     const started = modelMs
     try {
       const res = await runAssistantTurn(
-        { input: turn.input, history: history.slice(-12), draft, clock: c.clock ?? DEFAULT_CLOCK, locale: c.locale },
+        { input: turn.input, history: history.slice(-12), draft, saved, clock: c.clock ?? DEFAULT_CLOCK, locale: c.locale },
         ctx,
         chat,
       )
@@ -154,6 +155,13 @@ async function runCase(c: EvalCase, model: string, reasoningEffort: ReasoningEff
       turns.push({ input: turn.input, ok: failures.length === 0, failures, ms: modelMs - started, dropped: res.dropped, reply: res.reply, draft: res.draft })
       draft = res.draft
       history.push({ role: 'user', content: turn.input }, { role: 'assistant', content: res.reply })
+      // The user applies the draft: what it creates is saved, and the draft is empty.
+      if (turn.apply) {
+        for (const action of draft) {
+          if (action.type !== 'update_task') saved.push({ id: `saved-${saved.length + 1}`, card: action })
+        }
+        draft = []
+      }
     }
     catch (err) {
       const message = err instanceof Error ? err.message : String(err)

@@ -26,9 +26,12 @@ export const projects = sqliteTable('projects', {
   retainerRate: real('retainer_rate'),
   billingCycle: text('billing_cycle'),
   client:       text('client'),
+  idempotencyKey: text('idempotency_key'), // client key of a create; a retry with it returns the same project
   createdAt:    text('created_at').notNull(),
   updatedAt:    text('updated_at').notNull(),
-})
+}, t => [
+  uniqueIndex('projects_user_idempotency_key').on(t.userId, t.idempotencyKey),
+])
 
 // ─── Tasks ────────────────────────────────────────────────────────────────────
 
@@ -68,9 +71,12 @@ export const routines = sqliteTable('routines', {
   notifyTimes:   text('notify_times'),       // JSON string[] — array of HH:MM times, e.g. ["09:00","09:30"]
   priority:      text('priority').notNull().default('medium'),
   active:        integer('active', { mode: 'boolean' }).notNull().default(true),
+  idempotencyKey: text('idempotency_key'), // client key of a create; a retry with it returns the same routine
   createdAt:     text('created_at').notNull(),
   updatedAt:     text('updated_at').notNull(),
-})
+}, t => [
+  uniqueIndex('routines_user_idempotency_key').on(t.userId, t.idempotencyKey),
+])
 
 export const routineCompletions = sqliteTable('routine_completions', {
   id:        text('id').primaryKey(),
@@ -103,9 +109,12 @@ export const contacts = sqliteTable('contacts', {
   lastContactDate: text('last_contact_date'),
   tags:            text('tags').notNull().default('[]'),
   color:           text('color').notNull().default('#64748B'),
+  idempotencyKey:  text('idempotency_key'), // client key of a create; a retry with it returns the same contact
   createdAt:       text('created_at').notNull(),
   updatedAt:       text('updated_at').notNull(),
-})
+}, t => [
+  uniqueIndex('contacts_user_idempotency_key').on(t.userId, t.idempotencyKey),
+])
 
 export const contactNotes = sqliteTable('contact_notes', {
   id:        text('id').primaryKey(),
@@ -153,11 +162,14 @@ export const libraryItems = sqliteTable('library_items', {
   title:     text('title'),
   content:   text('content').notNull(),
   source:    text('source'),
-  tags:      text('tags').notNull().default('[]'),
-  favorite:  integer('favorite', { mode: 'boolean' }).notNull().default(false),
-  createdAt: text('created_at').notNull(),
-  updatedAt: text('updated_at').notNull(),
-})
+  tags:       text('tags').notNull().default('[]'),
+  favorite:   integer('favorite', { mode: 'boolean' }).notNull().default(false),
+  idempotencyKey: text('idempotency_key'), // client key of a create; a retry with it returns the same item
+  createdAt:  text('created_at').notNull(),
+  updatedAt:  text('updated_at').notNull(),
+}, t => [
+  uniqueIndex('library_items_user_idempotency_key').on(t.userId, t.idempotencyKey),
+])
 
 // ─── Finance ──────────────────────────────────────────────────────────────────
 
@@ -207,9 +219,12 @@ export const transactions = sqliteTable('transactions', {
   projectId:   text('project_id'),     // optional link to a project/retainer
   date:        text('date').notNull(), // YYYY-MM-DD
   note:        text('note'),
+  idempotencyKey: text('idempotency_key'), // client key of a create; a retry with it returns the same transaction
   createdAt:   text('created_at').notNull(),
   updatedAt:   text('updated_at').notNull(),
-})
+}, t => [
+  uniqueIndex('transactions_user_idempotency_key').on(t.userId, t.idempotencyKey),
+])
 
 // ─── Passkeys (WebAuthn) ──────────────────────────────────────────────────────
 

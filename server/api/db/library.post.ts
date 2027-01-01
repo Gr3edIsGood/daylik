@@ -1,6 +1,7 @@
 import { db } from '../../db/index'
 import { libraryItems } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
+import { readIdempotencyKey } from '../../utils/idempotency'
 
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
@@ -36,7 +37,15 @@ export default defineEventHandler(async (event) => {
     createdAt: now,
     updatedAt: now,
   }
-  db.insert(libraryItems).values(row).run()
+  const idempotencyKey = readIdempotencyKey(body)
+  const inserted = db.insert(libraryItems).values({ ...row, idempotencyKey })
+    .onConflictDoNothing({ target: [libraryItems.userId, libraryItems.idempotencyKey] }).run()
+  if (!inserted.changes) {
+    // A retry of a create that already landed: return that item; no second row, no broadcast.
+    const { idempotencyKey: _key, ...existing } = db.select().from(libraryItems)
+      .where(and(eq(libraryItems.userId, userId), eq(libraryItems.idempotencyKey, idempotencyKey!))).get()!
+    return { ...existing, tags: JSON.parse(existing.tags), favorite: Boolean(existing.favorite) }
+  }
   broadcastSync(userId, 'library')
   return { ...row, tags: body.tags ?? [] }
 })

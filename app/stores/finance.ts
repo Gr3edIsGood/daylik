@@ -239,12 +239,20 @@ export const useFinanceStore = defineStore('finance', {
 
     // ── Transactions ────────────────────────────────────────────────────────
 
-    async addTransaction(data: Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>): Promise<Transaction> {
+    /** `idempotencyKey`: a retry with the same key returns the transaction created first. */
+    async addTransaction(data: Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>, options: { idempotencyKey?: string } = {}): Promise<Transaction> {
       const transaction = await $fetch<Transaction>(ENDPOINT, {
         method: 'POST',
-        body:   { _entity: 'transaction', ...data },
+        body:   { _entity: 'transaction', ...data, ...options },
       })
-      this.allTransactions.unshift(transaction)
+      // A keyed retry can return a transaction this list already holds, even one waiting to be deleted.
+      const index = this.allTransactions.findIndex(t => t.id === transaction.id)
+      const existing = this.allTransactions[index]
+      if (existing) {
+        this.allTransactions[index] = { ...existing, ...transaction }
+        usePendingDeletions().cancel('transaction', transaction.id)
+      }
+      else this.allTransactions.unshift(transaction)
       return transaction
     },
 

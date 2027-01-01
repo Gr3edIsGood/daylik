@@ -259,6 +259,17 @@ sqlite.exec(`
   CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
 `)
 
+// ─── Assistant create keys ────────────────────────────────────────────────────
+// One object per account and client key, like tasks: a create the assistant
+// retries after a lost reply returns the object the first request wrote.
+// Existing rows keep NULL and never collide.
+for (const table of ['projects', 'routines', 'contacts', 'library_items', 'transactions']) {
+  if (!existingCols(table).includes('idempotency_key')) {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN idempotency_key TEXT`)
+  }
+  sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ${table}_user_idempotency_key ON ${table} (user_id, idempotency_key)`)
+}
+
 // ─── Daylik+ tables (added in v5) ────────────────────────────────────────────
 if (!existingCols('users').includes('trial_started_at')) {
   sqlite.exec(`ALTER TABLE users ADD COLUMN trial_started_at INTEGER`)

@@ -49,12 +49,20 @@ export const useContactsStore = defineStore('contacts', {
       this.loaded = true
     },
 
-    async add(data: Omit<Contact, 'id' | 'createdAt' | 'updatedAt' | 'notes' | 'color'>): Promise<Contact> {
+    /** `idempotencyKey`: a retry with the same key returns the contact created first. */
+    async add(data: Omit<Contact, 'id' | 'createdAt' | 'updatedAt' | 'notes' | 'color'>, options: { idempotencyKey?: string } = {}): Promise<Contact> {
       const contact = await $fetch<Contact>('/api/db/contacts', {
         method: 'POST',
-        body: { ...data, color: pickColor(data.name) },
+        body: { ...data, color: pickColor(data.name), ...options },
       })
-      this.all.push(contact)
+      // A keyed retry can return a contact this list already holds, even one waiting to be deleted.
+      const index = this.all.findIndex(c => c.id === contact.id)
+      const existing = this.all[index]
+      if (existing) {
+        this.all[index] = { ...existing, ...contact }
+        usePendingDeletions().cancel('contact', contact.id)
+      }
+      else this.all.push(contact)
       return contact
     },
 

@@ -14,6 +14,8 @@ export const ASSISTANT_LIMITS = {
   maxInputChars:   4000,
   maxHistory:      12,
   maxActions:      40,
+  /** Objects one conversation may remember as applied. */
+  maxSaved:        40,
   maxRecordingSec: 180,
 } as const
 
@@ -123,6 +125,35 @@ export type DraftAction     = z.infer<typeof DraftActionSchema>
 export type DraftActionType = DraftAction['type']
 export type TaskChanges     = z.infer<typeof TaskChangesSchema>
 
+// ── Applied actions ──────────────────────────────────────────────────────────
+
+/** A card that creates an object: every action but update_task. */
+export const CreateActionSchema = z.discriminatedUnion('type', [
+  CreateProjectSchema,
+  CreateTaskSchema,
+  CreateRoutineSchema,
+  CreateContactSchema,
+  CreateNoteSchema,
+  AddTransactionSchema,
+])
+
+export type CreateAction = z.infer<typeof CreateActionSchema>
+
+/**
+ * An object the user applied in this conversation, with the card that created it.
+ * The next turn is told about it, so that a request already carried out is not
+ * proposed — and, if the model proposes it anyway, not applied a second time.
+ */
+export const SavedEntrySchema = z.object({
+  /** Id of the saved object. */
+  id:   z.string().min(1).max(128),
+  card: CreateActionSchema,
+  /** The user deleted the object, or it is waiting out its undo window. */
+  deleted: z.boolean().optional(),
+})
+
+export type SavedEntry = z.infer<typeof SavedEntrySchema>
+
 // ── Turn ──────────────────────────────────────────────────────────────────────
 
 export const HistoryMessageSchema = z.object({
@@ -134,6 +165,8 @@ export const TurnRequestSchema = z.object({
   input:   text(ASSISTANT_LIMITS.maxInputChars),
   history: z.array(HistoryMessageSchema).max(ASSISTANT_LIMITS.maxHistory),
   draft:   z.array(DraftActionSchema).max(ASSISTANT_LIMITS.maxActions),
+  /** What the user already applied in this conversation; absent in requests from older builds. */
+  saved:   z.array(SavedEntrySchema).max(ASSISTANT_LIMITS.maxSaved).optional(),
   /** The user's wall clock: relative dates ("в пятницу") resolve against it, not the server's. */
   clock: z.object({
     date:     isoDate,
