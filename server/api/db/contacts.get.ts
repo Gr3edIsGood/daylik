@@ -7,7 +7,7 @@ export default defineEventHandler(async (event) => {
   const contactRows = db.select().from(contacts).where(eq(contacts.userId, userId)).all()
   const noteRows    = db.select().from(contactNotes).where(eq(contactNotes.userId, userId)).all()
 
-  return contactRows.map(c => ({
+  return contactRows.map(({ idempotencyKey: _key, ...c }) => ({
     ...c,
     tags:  JSON.parse(c.tags),
     notes: noteRows

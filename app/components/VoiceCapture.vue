@@ -31,7 +31,7 @@ const emit = defineEmits<{ done: []; cancel: [] }>()
 
 const { t, locale } = useI18n()
 const assistant = useAssistant()
-const { phase, messages, draft, selected, error, limitResetAt, trialAvailable, needsAnswer, missingAccount, canApply, selectedCount, canUndo } = assistant
+const { phase, messages, draft, selected, unconfirmed, retry, error, limitResetAt, trialAvailable, needsAnswer, missingAccount, canApply, selectedCount, canUndo } = assistant
 const { showSettings } = useAppState()
 const speech = useSpeech()
 const { recording, recognizing: transcribing, seconds } = speech
@@ -370,11 +370,14 @@ onBeforeUnmount(() => {
             :key="a.id"
             :action="a"
             :selected="selected.has(a.id)"
+            :unconfirmed="unconfirmed.has(a.id)"
+            :retry="retry.get(a.id)"
             :draft-projects="draftProjects"
             :disabled="phase !== 'idle'"
             @toggle="assistant.toggle(a.id)"
             @remove="assistant.remove(a.id)"
             @update="assistant.update(a.id, $event)"
+            @keep="assistant.keepCreated(a.id)"
           />
         </section>
       </div>

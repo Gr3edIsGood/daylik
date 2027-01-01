@@ -15,6 +15,13 @@ import { useProjectsStore } from '~/stores/projects'
 const props = defineProps<{
   action:        DraftAction
   selected:      boolean
+  /** A create the model proposed after this conversation had saved something: it waits for the user's tick. */
+  unconfirmed?:  boolean
+  /**
+   * The model returned this card under the id of a create whose reply was lost. `false`: it is
+   * a new object unless the user says otherwise; `true`: the user said it is an edit of that create.
+   */
+  retry?:        boolean
   /** create_project actions in the same draft, so a task can point at them. */
   draftProjects: { id: string; name: string }[]
   disabled?:     boolean
@@ -24,6 +31,7 @@ const emit = defineEmits<{
   toggle: []
   remove: []
   update: [patch: Partial<DraftAction>]
+  keep:   []
 }>()
 
 const { t, locale } = useI18n()
@@ -209,6 +217,17 @@ const showAccount = computed(() =>
           @click="emit('remove')"
         >
           <Trash2 aria-hidden="true" />
+        </UiButton>
+      </div>
+
+      <p v-if="unconfirmed && !selected" class="text-xs text-muted-foreground">
+        {{ t('voice.unconfirmed') }}
+      </p>
+
+      <div v-if="retry !== undefined" class="space-y-1">
+        <p class="text-xs text-muted-foreground">{{ t(retry ? 'voice.retry_update' : 'voice.retry_new') }}</p>
+        <UiButton variant="outline" size="sm" class="h-10" @click="emit('keep')">
+          {{ t(retry ? 'voice.retry_create' : 'voice.retry_keep') }}
         </UiButton>
       </div>
 

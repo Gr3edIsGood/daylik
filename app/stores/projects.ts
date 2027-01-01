@@ -29,9 +29,17 @@ export const useProjectsStore = defineStore('projects', {
       this.loaded = true
     },
 
-    async add(data: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>): Promise<Project> {
-      const project = await $fetch<Project>('/api/db/projects', { method: 'POST', body: data })
-      this.all.push(project)
+    /** `idempotencyKey`: a retry with the same key returns the project created first. */
+    async add(data: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>, options: { idempotencyKey?: string } = {}): Promise<Project> {
+      const project = await $fetch<Project>('/api/db/projects', { method: 'POST', body: { ...data, ...options } })
+      // A keyed retry can return a project this list already holds, even one waiting to be deleted.
+      const index = this.all.findIndex(p => p.id === project.id)
+      const existing = this.all[index]
+      if (existing) {
+        this.all[index] = { ...existing, ...project }
+        usePendingDeletions().cancel('project', project.id)
+      }
+      else this.all.push(project)
       return project
     },
 

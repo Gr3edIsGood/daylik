@@ -699,6 +699,25 @@ const MULTI: EvalCase[] = [
     } },
   ]),
 
+  // The user applied the draft and went on talking: nothing may come back into the draft.
+  multi('mixed-applied-then-thanks', 'mixed', [
+    { input: 'заметка пин от сейфа 4821 и потратил 450 на продукты', apply: true, expect: {
+      counts: { create_note: 1, add_transaction: 1 }, noOtherTypes: true,
+      has: [{ type: 'add_transaction', fields: { amountMinor: 45000 } }],
+    } },
+    { input: 'спасибо', expect: { total: 0 } },
+  ]),
+  multi('mixed-applied-then-one-more', 'mixed', [
+    { input: 'потратил 450 на продукты', apply: true, expect: {
+      counts: { add_transaction: 1 }, noOtherTypes: true,
+      has: [{ type: 'add_transaction', fields: { amountMinor: 45000 } }],
+    } },
+    { input: 'ещё одну такую же трату', expect: {
+      counts: { add_transaction: 1 }, noOtherTypes: true,
+      has: [{ type: 'add_transaction', fields: { amountMinor: 45000 } }],
+    } },
+  ]),
+
   // edit_existing
   multi('edit-paint-then-master', 'edit_existing', [
     { input: 'краску купил', expect: {

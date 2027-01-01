@@ -121,6 +121,10 @@ export interface EvalCase {
   clock?:   TurnRequest['clock']
   /** Replaces BASE_CONTEXT (or BASE_CONTEXT_EN for locale "en") fields. */
   context?: Partial<AssistantContext>
-  /** Multi-turn cases carry the draft and history from one turn to the next. */
-  turns:    Array<{ input: string; expect: Expectation }>
+  /**
+   * Multi-turn cases carry the draft and history from one turn to the next.
+   * `apply`: the user applies this turn's draft — its creates are saved and the
+   * draft is empty, as the app leaves them — before the next turn.
+   */
+  turns:    Array<{ input: string; expect: Expectation; apply?: boolean }>
 }

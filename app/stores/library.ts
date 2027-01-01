@@ -40,9 +40,17 @@ export const useLibraryStore = defineStore('library', {
       this.loaded = true
     },
 
-    async add(data: Omit<LibraryItem, 'id' | 'createdAt' | 'updatedAt'>): Promise<LibraryItem> {
-      const item = await $fetch<LibraryItem>('/api/db/library', { method: 'POST', body: data })
-      this.all.unshift(item)
+    /** `idempotencyKey`: a retry with the same key returns the item created first. */
+    async add(data: Omit<LibraryItem, 'id' | 'createdAt' | 'updatedAt'>, options: { idempotencyKey?: string } = {}): Promise<LibraryItem> {
+      const item = await $fetch<LibraryItem>('/api/db/library', { method: 'POST', body: { ...data, ...options } })
+      // A keyed retry can return an item this list already holds, even one waiting to be deleted.
+      const index = this.all.findIndex(i => i.id === item.id)
+      const existing = this.all[index]
+      if (existing) {
+        this.all[index] = { ...existing, ...item }
+        usePendingDeletions().cancel('library', item.id)
+      }
+      else this.all.unshift(item)
       return item
     },
 

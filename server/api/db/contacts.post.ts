@@ -1,6 +1,7 @@
 import { db } from '../../db/index'
 import { contacts, contactNotes } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
+import { readIdempotencyKey } from '../../utils/idempotency'
 
 export default defineEventHandler(async (event) => {
   const userId = await requireUserId(event)
@@ -54,7 +55,19 @@ export default defineEventHandler(async (event) => {
     createdAt:       now,
     updatedAt:       now,
   }
-  db.insert(contacts).values(row).run()
+  const idempotencyKey = readIdempotencyKey(body)
+  const inserted = db.insert(contacts).values({ ...row, idempotencyKey })
+    .onConflictDoNothing({ target: [contacts.userId, contacts.idempotencyKey] }).run()
+  if (!inserted.changes) {
+    // A retry of a create that already landed: return that contact with its notes; no second row, no broadcast.
+    const { idempotencyKey: _key, ...existing } = db.select().from(contacts)
+      .where(and(eq(contacts.userId, userId), eq(contacts.idempotencyKey, idempotencyKey!))).get()!
+    return {
+      ...existing,
+      tags:  JSON.parse(existing.tags),
+      notes: db.select().from(contactNotes).where(eq(contactNotes.contactId, existing.id)).all(),
+    }
+  }
   broadcastSync(userId, 'contacts')
   return { ...row, tags: body.tags ?? [], notes: [] }
 })

@@ -1,6 +1,7 @@
 import { db } from '../../db/index'
 import { financeAccounts, financeCategories, transactions } from '../../db/schema'
 import { eq, and } from 'drizzle-orm'
+import { readIdempotencyKey } from '../../utils/idempotency'
 
 /**
  * Finance mutations for all three entities behind one route.
@@ -107,9 +108,17 @@ export default defineEventHandler(async (event) => {
         createdAt:   now,
         updatedAt:   now,
       }
-      db.insert(transactions).values(row).run()
-      broadcastSync(userId, 'finance')
+      const idempotencyKey = readIdempotencyKey(body)
+      const inserted = db.insert(transactions).values({ ...row, idempotencyKey })
+        .onConflictDoNothing({ target: [transactions.userId, transactions.idempotencyKey] }).run()
       const { userId: _txUser, ...transaction } = row
+      if (!inserted.changes) {
+        // A retry of a create that already landed: return that transaction; no second row, no broadcast.
+        const { userId: _existingUser, idempotencyKey: _key, ...existing } = db.select().from(transactions)
+          .where(and(eq(transactions.userId, userId), eq(transactions.idempotencyKey, idempotencyKey!))).get()!
+        return existing
+      }
+      broadcastSync(userId, 'finance')
       return transaction
     }
 
