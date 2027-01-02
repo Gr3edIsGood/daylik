@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronLeft, Download, MoreHorizontal, Plus, UserPlus } from '@lucide/vue'
+import { ArrowUpDown, ChevronLeft, Download, MoreHorizontal, Plus, UserPlus } from '@lucide/vue'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
 import { loadBoardSort, orderBoardTasks, saveBoardSort, type BoardSort } from '~/lib/taskOrder'
@@ -55,9 +55,21 @@ watch([userId, id], ([uid, projectId]) => {
   boardSort.value = uid ? loadBoardSort(uid, projectId) : 'original'
 }, { immediate: true })
 
-function rememberBoardSort() {
-  if (userId.value) saveBoardSort(userId.value, id.value, boardSort.value)
+function setBoardSort(next: BoardSort) {
+  boardSort.value = next
+  if (userId.value) saveBoardSort(userId.value, id.value, next)
 }
+
+// `short` stands in for the full name where the control shares a phone's width with the tabs.
+const sortOptions = computed(() => [
+  { value: 'original' as const, label: t('board.sort.original'), short: t('board.sort.originalShort') },
+  { value: 'dueDate'  as const, label: t('task.due_date'),       short: t('task.due_date') },
+  { value: 'priority' as const, label: t('board.sort.priority'), short: t('task.priority') },
+])
+const currentSort = computed(() => sortOptions.value.find(o => o.value === boardSort.value)!)
+// The closing menu hands focus back by script, and browsers draw the focus ring for
+// that even after a mouse or a finger. Keep the ring for the keyboard only.
+const sortByPointer = ref(false)
 
 const allTasks = computed(() => tasksStore.byProject(id.value))
 const boardTasks = computed(() => orderBoardTasks(allTasks.value, boardSort.value))
@@ -188,18 +200,36 @@ function taskMeta(task: Task) {
         <p v-if="project.isShared" class="mt-2 text-xs text-muted-foreground">
           {{ t('share.shared_by') }} {{ project.shareOwnerName }} · {{ t(`share.permission.${project.sharePermission}`) }}
         </p>
-        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div class="tab-strip grow">
+        <!-- Tabs and sort share one line, so their hairlines read as a single rule -->
+        <div class="mt-2 flex">
+          <div class="tab-strip min-w-0 flex-1">
             <button v-for="opt in viewOptions" :key="opt.value" :aria-pressed="view === opt.value" @click="setView(opt.value)">{{ opt.label }}</button>
           </div>
-          <label v-if="view === 'board'" class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            {{ t('board.sort.label') }}
-            <select v-model="boardSort" class="h-11 rounded-md border border-input bg-background px-3 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring" @change="rememberBoardSort">
-              <option value="original">{{ t('board.sort.original') }}</option>
-              <option value="dueDate">{{ t('task.due_date') }}</option>
-              <option value="priority">{{ t('board.sort.priority') }}</option>
-            </select>
-          </label>
+          <div v-if="view === 'board'" class="flex-none border-b">
+            <UiSelect :model-value="boardSort" @update:model-value="setBoardSort($event as BoardSort)">
+              <UiSelectTrigger
+                class="sort-trigger -mr-2 h-11 w-auto gap-1.5 border-0 bg-transparent px-2 py-0 text-xs text-muted-foreground focus-visible:-outline-offset-2"
+                :aria-label="`${t('board.sort.label')}: ${currentSort.label}`"
+                :title="t('board.sort.label')"
+                :data-pointer="sortByPointer || undefined"
+                @pointerdown="sortByPointer = true"
+                @keydown="sortByPointer = false"
+                @blur="sortByPointer = false"
+              >
+                <span class="min-[480px]:hidden">{{ currentSort.short }}</span>
+                <span class="max-[479px]:hidden">{{ currentSort.label }}</span>
+                <template #icon><ArrowUpDown :size="14" class="flex-none" /></template>
+              </UiSelectTrigger>
+              <UiSelectContent
+                align="end"
+                class="shadow-[var(--shadow-pop)]"
+                @pointerdown="sortByPointer = true"
+                @keydown="sortByPointer = false"
+              >
+                <UiSelectItem v-for="opt in sortOptions" :key="opt.value" :value="opt.value" class="min-h-11 pr-3 min-[900px]:min-h-9">{{ opt.label }}</UiSelectItem>
+              </UiSelectContent>
+            </UiSelect>
+          </div>
         </div>
       </div>
     </template>
@@ -323,6 +353,9 @@ function taskMeta(task: Task) {
   margin: 0 auto 0 -5px;
   color: var(--muted-foreground);
 }
+.sort-trigger { transition: color 150ms ease; }
+.sort-trigger[data-state="open"] { color: var(--foreground); }
+.sort-trigger[data-pointer] { outline: none; }
 .progress { transition: transform 300ms var(--ease-out); }
 .board { display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; padding-bottom: 12px; }
 .column {
@@ -345,7 +378,7 @@ function taskMeta(task: Task) {
 }
 .card.dragged { opacity: 0.4; }
 @media (hover: hover) and (pointer: fine) {
-  .back:hover { color: var(--foreground); }
+  .back:hover, .sort-trigger:hover { color: var(--foreground); }
   .card:hover { border-color: var(--control); }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -5,7 +5,7 @@
   },
   "board": {
     "view": { "flow": "Flow", "path": "Trail", "board": "Board" },
-    "sort": { "label": "Sort by", "original": "Original order", "priority": "Priority, then due date" },
+    "sort": { "label": "Sort by", "original": "Original order", "originalShort": "Original", "priority": "Priority, then due date" },
     "hs": {
       "backlog": "Someday",
       "todo": "Next",
