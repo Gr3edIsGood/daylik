@@ -200,12 +200,21 @@ function taskMeta(task: Task) {
         <p v-if="project.isShared" class="mt-2 text-xs text-muted-foreground">
           {{ t('share.shared_by') }} {{ project.shareOwnerName }} · {{ t(`share.permission.${project.sharePermission}`) }}
         </p>
-        <!-- Tabs and sort share one line, so their hairlines read as a single rule -->
-        <div class="mt-2 flex">
-          <div class="tab-strip min-w-0 flex-1">
+        <!-- Tabs and sort share one line, so their hairlines read as a single rule.
+             With large text on a phone the sort takes a full line of its own.
+             On the narrowest phones the gap between tabs shrinks as the text grows. -->
+        <div class="mt-2 flex flex-wrap">
+          <div class="tab-strip max-w-full flex-[999_0_auto] max-[359px]:gap-[calc(24px-0.5rem)]">
             <button v-for="opt in viewOptions" :key="opt.value" :aria-pressed="view === opt.value" @click="setView(opt.value)">{{ opt.label }}</button>
           </div>
-          <div v-if="view === 'board'" class="flex-none border-b">
+          <div v-if="view === 'board'" class="flex flex-[1_0_auto] flex-col items-end border-b">
+            <!-- Holds the width of the longest name, so a choice never moves the sort to another line -->
+            <div class="invisible h-0 overflow-hidden whitespace-nowrap pr-[calc(14px+0.875rem)] text-xs" aria-hidden="true">
+              <div v-for="opt in sortOptions" :key="opt.value">
+                <span class="min-[480px]:hidden">{{ opt.short }}</span>
+                <span class="max-[479px]:hidden">{{ opt.label }}</span>
+              </div>
+            </div>
             <UiSelect :model-value="boardSort" @update:model-value="setBoardSort($event as BoardSort)">
               <UiSelectTrigger
                 class="sort-trigger -mr-2 h-11 w-auto gap-1.5 border-0 bg-transparent px-2 py-0 text-xs text-muted-foreground focus-visible:-outline-offset-2"
@@ -222,7 +231,7 @@ function taskMeta(task: Task) {
               </UiSelectTrigger>
               <UiSelectContent
                 align="end"
-                class="shadow-[var(--shadow-pop)]"
+                class="max-w-[var(--reka-select-content-available-width)] shadow-[var(--shadow-pop)]"
                 @pointerdown="sortByPointer = true"
                 @keydown="sortByPointer = false"
               >
