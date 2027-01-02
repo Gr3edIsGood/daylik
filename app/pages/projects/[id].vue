@@ -2,6 +2,7 @@
 import { ChevronLeft, Download, MoreHorizontal, Plus, UserPlus } from '@lucide/vue'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
+import { orderBoardTasks, type BoardSort } from '~/lib/taskOrder'
 import type { Task, TaskStatus } from '~/types'
 
 const route         = useRoute()
@@ -46,25 +47,24 @@ const viewOptions = computed(() => [
 
 const STATUSES: TaskStatus[] = ['backlog', 'todo', 'in_progress', 'blocked', 'done', 'skipped']
 const filter = ref<TaskStatus | 'all'>('all')
+const boardSort = ref<BoardSort>('original')
 
 const allTasks = computed(() => tasksStore.byProject(id.value))
+const boardTasks = computed(() => orderBoardTasks(allTasks.value, boardSort.value))
 
 const chipCounts = computed(() =>
   Object.fromEntries(STATUSES.map(s => [s, allTasks.value.filter(t => t.status === s).length])),
 )
 
 const displayedTasks = computed(() =>
-  filter.value === 'all'
-    ? allTasks.value
-    : allTasks.value.filter(t => t.status === filter.value),
+  filter.value === 'all' ? boardTasks.value : byStatus(filter.value),
 )
 
 const openCount = computed(() => tasksStore.openByProject(id.value).length)
 const doneCount = computed(() => tasksStore.completedByProject(id.value).length)
 const total     = computed(() => openCount.value + doneCount.value)
 
-// Desktop: tasks grouped by status
-function byStatus(s: TaskStatus) { return allTasks.value.filter(t => t.status === s) }
+function byStatus(s: TaskStatus) { return boardTasks.value.filter(t => t.status === s) }
 
 // Desktop: drag state
 const drag = ref<{ id: string | null; over: TaskStatus | null }>({ id: null, over: null })
@@ -178,8 +178,18 @@ function taskMeta(task: Task) {
         <p v-if="project.isShared" class="mt-2 text-xs text-muted-foreground">
           {{ t('share.shared_by') }} {{ project.shareOwnerName }} · {{ t(`share.permission.${project.sharePermission}`) }}
         </p>
-        <div class="tab-strip mt-2">
-          <button v-for="opt in viewOptions" :key="opt.value" :aria-pressed="view === opt.value" @click="setView(opt.value)">{{ opt.label }}</button>
+        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div class="tab-strip grow">
+            <button v-for="opt in viewOptions" :key="opt.value" :aria-pressed="view === opt.value" @click="setView(opt.value)">{{ opt.label }}</button>
+          </div>
+          <label v-if="view === 'board'" class="flex items-center gap-2 text-sm text-muted-foreground">
+            {{ t('board.sort.label') }}
+            <select v-model="boardSort" class="h-11 rounded-md border border-input bg-background px-3 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+              <option value="original">{{ t('board.sort.original') }}</option>
+              <option value="dueDate">{{ t('task.due_date') }}</option>
+              <option value="priority">{{ t('board.sort.priority') }}</option>
+            </select>
+          </label>
         </div>
       </div>
     </template>
