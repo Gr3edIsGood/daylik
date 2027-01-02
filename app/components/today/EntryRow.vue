@@ -3,7 +3,7 @@ import type { DayEntry } from '~/composables/useToday'
 
 // A line of the day: time on the left, the entry on the right, and between them
 // the day line itself, filled in up to the current minute.
-defineProps<{ entry: DayEntry; past?: boolean; late?: boolean; current?: boolean }>()
+defineProps<{ entry: DayEntry; past?: boolean; late?: boolean }>()
 const emit = defineEmits<{ toggle: []; open: [] }>()
 </script>
 
@@ -24,7 +24,7 @@ const emit = defineEmits<{ toggle: []; open: [] }>()
         :type="entry.task ? 'button' : undefined"
         @click="entry.task ? emit('open') : emit('toggle')"
       >
-        <span class="title" :class="{ done: entry.done, current }">{{ entry.title }}</span>
+        <span class="title" :class="{ done: entry.done }">{{ entry.title }}</span>
         <span v-if="entry.note" class="note">{{ entry.note }}</span>
       </component>
     </div>
@@ -55,6 +55,5 @@ const emit = defineEmits<{ toggle: []; open: [] }>()
 .entry:last-child .text { border-bottom-color: transparent; }
 .title { display: block; line-height: 22px; overflow-wrap: anywhere; }
 .title.done { color: var(--muted-foreground); }
-.title.current { font-weight: 600; }
 .note { display: block; margin-top: 2px; font-size: var(--text-xs); line-height: 18px; color: var(--muted-foreground); overflow-wrap: anywhere; }
 </style>

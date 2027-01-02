@@ -1,4 +1,4 @@
-import { useIntervalFn, useLocalStorage, useNow } from '@vueuse/core'
+import { useIntervalFn, useNow } from '@vueuse/core'
 import { useProjectsStore } from '~/stores/projects'
 import { useRoutinesStore } from '~/stores/routines'
 import { useTasksStore } from '~/stores/tasks'
@@ -106,27 +106,6 @@ export function useToday() {
       .map(task => taskEntry(task, format.format(new Date(`${task.dueDate}T00:00:00`)).replace('.', '')))
   })
 
-  // ── The one thing to do now ────────────────────────────────────────────────
-  // "Later" sends an entry to the back of the line for the rest of the day.
-  const postponed = useLocalStorage('daylik:today-later', { day: '', keys: [] as string[] })
-  const postponedKeys = computed(() => (postponed.value.day === today.value ? postponed.value.keys : []))
-
-  const queue = computed(() => {
-    const rank = (e: DayEntry) => postponedKeys.value.indexOf(e.key)
-    return entries.value
-      .filter(e => !e.done)
-      .sort((a, b) =>
-        Number(a.locked) - Number(b.locked)
-        || rank(a) - rank(b)
-        || Number(b.task?.status === 'in_progress') - Number(a.task?.status === 'in_progress')
-        || byTime(a, b))
-  })
-  const current = computed(() => queue.value[0] ?? null)
-
-  function postpone(entry: DayEntry) {
-    postponed.value = { day: today.value, keys: [...postponedKeys.value.filter(k => k !== entry.key), entry.key] }
-  }
-
   // A second tap while the first is still on its way would undo it.
   const pending = ref(new Set<string>())
   async function toggle(entry: DayEntry) {
@@ -144,5 +123,5 @@ export function useToday() {
     }
   }
 
-  return { now, clock, total, done, passed, upcoming, untimed, overdue, queue, current, postpone, toggle }
+  return { now, clock, total, done, passed, upcoming, untimed, overdue, toggle }
 }

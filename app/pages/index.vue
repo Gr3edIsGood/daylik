@@ -7,17 +7,11 @@ import type { Task } from '~/types'
 
 const { t, locale } = useI18n()
 const { showSettings } = useAppState()
-const { now, clock, total, done, passed, upcoming, untimed, overdue, queue, current, postpone, toggle } = useToday()
+const { now, clock, total, done, passed, upcoming, untimed, overdue, toggle } = useToday()
 
 const dateLabel = computed(() => {
   const label = now.value.toLocaleDateString(locale.value === 'ru' ? 'ru-RU' : 'en-US', { weekday: 'long', month: 'long', day: 'numeric' })
   return label.charAt(0).toUpperCase() + label.slice(1)
-})
-
-const currentNote = computed(() => {
-  const entry = current.value
-  if (!entry) return ''
-  return [entry.note, entry.task?.dueTime ? t('today.until', { time: entry.time }) : entry.time].filter(Boolean).join(' · ')
 })
 
 // ── Money (Finance module, optional) ─────────────────────────────────────────
@@ -42,7 +36,7 @@ const budget = computed(() => {
 // ── Second column ────────────────────────────────────────────────────────────
 // Only when both columns have something to show; otherwise the day stays one centred column.
 const isWide   = useIsWide()
-const hasDay   = computed(() => passed.value.length + upcoming.value.length + untimed.value.length > 0)
+const hasDay   = computed(() => total.value > 0)
 const hasAside = computed(() => overdue.value.length > 0 || showMoney.value)
 const split    = computed(() => isWide.value && hasDay.value && hasAside.value)
 
@@ -67,24 +61,12 @@ function open(entry: DayEntry) {
       </button>
     </div>
 
-    <section class="now lead" :aria-label="t('today.now')">
-      <template v-if="current">
-        <h2 class="now-title">{{ current.title }}</h2>
-        <p v-if="currentNote" class="mt-2 text-muted-foreground">{{ currentNote }}</p>
-        <div class="mt-[18px] flex items-center gap-5">
-          <UiButton v-if="!current.locked" class="h-11 px-[22px]" @click="toggle(current)">{{ t('board.act.finish') }}</UiButton>
-          <button v-if="queue.length > 1" class="later" @click="postpone(current)">{{ t('today.later') }}</button>
-        </div>
-      </template>
-      <template v-else>
-        <h2 class="now-title">{{ total ? t('today.all_done') : t('today.empty_title') }}</h2>
-        <p class="mt-2 max-w-[44ch] text-muted-foreground">
-          {{ total ? t('today.all_done_hint', { done, total }) : t('today.empty_hint') }}
-        </p>
-      </template>
+    <section v-if="!hasDay" class="lead block-gap">
+      <h2 class="section-title">{{ t('today.empty_title') }}</h2>
+      <p class="mt-2 max-w-[44ch] text-muted-foreground">{{ t('today.empty_hint') }}</p>
     </section>
 
-    <div :class="{ split }">
+    <div class="mt-4" :class="{ split }">
       <div v-if="hasDay">
         <ol v-if="passed.length || upcoming.length">
           <TodayEntryRow
@@ -92,7 +74,6 @@ function open(entry: DayEntry) {
             :key="entry.key"
             :entry="entry"
             past
-            :current="entry.key === current?.key"
             @toggle="toggle(entry)"
             @open="open(entry)"
           />
@@ -101,7 +82,6 @@ function open(entry: DayEntry) {
             v-for="entry in upcoming"
             :key="entry.key"
             :entry="entry"
-            :current="entry.key === current?.key"
             @toggle="toggle(entry)"
             @open="open(entry)"
           />
@@ -114,7 +94,6 @@ function open(entry: DayEntry) {
               v-for="entry in untimed"
               :key="entry.key"
               :entry="entry"
-              :current="entry.key === current?.key"
               @toggle="toggle(entry)"
               @open="open(entry)"
             />
@@ -154,17 +133,6 @@ function open(entry: DayEntry) {
 </template>
 
 <style scoped>
-.now { padding: 22px 0 30px; }
-.now-title {
-  font-size: var(--text-title);
-  line-height: 1.14;
-  letter-spacing: -0.015em;
-  font-weight: 600;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
-}
-.later { min-height: 44px; color: var(--muted-foreground); transition: color 150ms ease; }
-
 .mark { display: grid; grid-template-columns: 64px 1fr; height: 20px; }
 .mark-time { font-size: var(--text-xs); line-height: 20px; font-weight: 600; color: var(--primary); }
 .mark-line { position: relative; border-left: 2px solid var(--foreground); }
@@ -184,13 +152,8 @@ function open(entry: DayEntry) {
 
 @media (min-width: 900px) {
   .lead { max-width: 680px; }
-  .now { padding: 36px 0 44px; }
-  .now-title { font-size: 2.5rem; line-height: 1.08; letter-spacing: -0.022em; }
 }
 .split { display: grid; grid-template-columns: minmax(0, 680px) minmax(240px, 320px); gap: 0 72px; align-items: start; }
 .split > div > :first-child { padding-top: 0; }
 .split .money { flex-direction: column; }
-@media (hover: hover) and (pointer: fine) {
-  .later:hover { color: var(--foreground); }
-}
 </style>
