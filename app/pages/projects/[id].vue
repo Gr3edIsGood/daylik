@@ -182,7 +182,7 @@ function taskMeta(task: Task) {
           <div class="tab-strip grow">
             <button v-for="opt in viewOptions" :key="opt.value" :aria-pressed="view === opt.value" @click="setView(opt.value)">{{ opt.label }}</button>
           </div>
-          <label v-if="view === 'board'" class="flex items-center gap-2 text-sm text-muted-foreground">
+          <label v-if="view === 'board'" class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {{ t('board.sort.label') }}
             <select v-model="boardSort" class="h-11 rounded-md border border-input bg-background px-3 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring">
               <option value="original">{{ t('board.sort.original') }}</option>
