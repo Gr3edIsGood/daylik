@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Plus, Check, X } from '@lucide/vue'
 import { useTasksStore } from '~/stores/tasks'
+import { compareTaskDueDate } from '~/lib/taskOrder'
 import type { Project, Task, TaskStatus } from '~/types'
 
 const props = withDefaults(defineProps<{ project: Project; tasks: Task[]; canEdit?: boolean }>(), {
@@ -31,7 +32,7 @@ const RANK: Record<TaskStatus, number> = {
 
 const steps = computed(() => [...props.tasks].sort((a, b) =>
   RANK[a.status] - RANK[b.status]
-  || (a.dueDate || 'z').localeCompare(b.dueDate || 'z')))
+  || compareTaskDueDate(a, b)))
 
 const currentIdx = computed(() => steps.value.findIndex(s => s.status === 'in_progress'))
 const walked     = computed(() => steps.value.filter(s => s.status === 'done' || s.status === 'skipped').length)

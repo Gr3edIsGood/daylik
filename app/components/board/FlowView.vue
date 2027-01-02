@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Plus, MoreHorizontal, ChevronDown } from '@lucide/vue'
 import { useTasksStore } from '~/stores/tasks'
+import { compareTaskPriority } from '~/lib/taskOrder'
 import type { Project, Task, TaskStatus } from '~/types'
 
 const props = withDefaults(defineProps<{ project: Project; tasks: Task[]; canEdit?: boolean }>(), {
@@ -22,9 +23,7 @@ function by(status: TaskStatus) {
 
 const now      = computed(() => by('in_progress'))
 // High priority first, then the nearest due date; undated tasks sink to the end.
-const next     = computed(() => by('todo').sort((a, b) =>
-  Number(b.priority === 'high') - Number(a.priority === 'high')
-  || (a.dueDate || 'z').localeCompare(b.dueDate || 'z')))
+const next     = computed(() => by('todo').sort(compareTaskPriority))
 const waiting  = computed(() => by('blocked'))
 const someday  = computed(() => by('backlog'))
 const finished = computed(() => [...by('done'), ...by('skipped')])
