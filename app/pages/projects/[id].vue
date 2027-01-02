@@ -2,12 +2,13 @@
 import { ChevronLeft, Download, MoreHorizontal, Plus, UserPlus } from '@lucide/vue'
 import { useProjectsStore } from '~/stores/projects'
 import { useTasksStore }    from '~/stores/tasks'
-import { orderBoardTasks, type BoardSort } from '~/lib/taskOrder'
+import { loadBoardSort, orderBoardTasks, saveBoardSort, type BoardSort } from '~/lib/taskOrder'
 import type { Task, TaskStatus } from '~/types'
 
 const route         = useRoute()
 const projectsStore = useProjectsStore()
 const tasksStore    = useTasksStore()
+const { session }   = useUserSession()
 const { t }         = useI18n()
 const projectLabel  = useProjectLabel()
 const recurrenceLabel = useRecurrenceLabel()
@@ -48,6 +49,15 @@ const viewOptions = computed(() => [
 const STATUSES: TaskStatus[] = ['backlog', 'todo', 'in_progress', 'blocked', 'done', 'skipped']
 const filter = ref<TaskStatus | 'all'>('all')
 const boardSort = ref<BoardSort>('original')
+const userId = computed(() => (session.value?.user as { id?: string } | undefined)?.id)
+
+watch([userId, id], ([uid, projectId]) => {
+  boardSort.value = uid ? loadBoardSort(uid, projectId) : 'original'
+}, { immediate: true })
+
+function rememberBoardSort() {
+  if (userId.value) saveBoardSort(userId.value, id.value, boardSort.value)
+}
 
 const allTasks = computed(() => tasksStore.byProject(id.value))
 const boardTasks = computed(() => orderBoardTasks(allTasks.value, boardSort.value))
@@ -184,7 +194,7 @@ function taskMeta(task: Task) {
           </div>
           <label v-if="view === 'board'" class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {{ t('board.sort.label') }}
-            <select v-model="boardSort" class="h-11 rounded-md border border-input bg-background px-3 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            <select v-model="boardSort" class="h-11 rounded-md border border-input bg-background px-3 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring" @change="rememberBoardSort">
               <option value="original">{{ t('board.sort.original') }}</option>
               <option value="dueDate">{{ t('task.due_date') }}</option>
               <option value="priority">{{ t('board.sort.priority') }}</option>
